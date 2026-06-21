@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">stillfiti</string>
+    <string name="title_activity_main">stillfiti</string>
+    <string name="package_name">com.stilfiti.app</string>
+    <string name="custom_url_scheme">com.stilfiti.app</string>
+</resources>

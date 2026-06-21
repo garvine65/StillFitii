@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Still Fiti - Recovery</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body>
+    <section id="auth-screen" class="auth-shell">
+        <div class="auth-backdrop auth-backdrop-a"></div>
+        <div class="auth-backdrop auth-backdrop-b"></div>
+        <div class="auth-card">
+            <div class="auth-brand">
+                <div class="auth-badge">StillFiti</div>
+                <h1>Recovery starts with a protected space.</h1>
+                <p>Sign in to save your progress, tools, and coaching history across devices.</p>
+            </div>
+
+            <div class="auth-tabs">
+                <button id="signin-tab" class="auth-tab is-active" type="button" onclick="setAuthMode('signin')">Sign In</button>
+                <button id="signup-tab" class="auth-tab" type="button" onclick="setAuthMode('signup')">Create Account</button>
+            </div>
+
+            <form id="auth-form" class="auth-form" onsubmit="handleAuthSubmit(event)">
+                <div id="auth-name-group" class="auth-field is-hidden">
+                    <label for="auth-name">Display name</label>
+                    <input id="auth-name" type="text" placeholder="How should we address you?">
+                </div>
+
+                <div class="auth-field">
+                    <label for="auth-email">Email</label>
+                    <input id="auth-email" type="email" placeholder="you@example.com" required>
+                </div>
+
+                <div class="auth-field">
+                    <label for="auth-password">Password</label>
+                    <input id="auth-password" type="password" placeholder="At least 6 characters" required>
+                </div>
+
+                <div id="auth-confirm-group" class="auth-field is-hidden">
+                    <label for="auth-confirm-password">Confirm password</label>
+                    <input id="auth-confirm-password" type="password" placeholder="Repeat password">
+                </div>
+
+                <button id="auth-submit" class="auth-submit" type="submit">Sign In</button>
+                <button class="auth-secondary" type="button" onclick="handlePasswordReset()">Forgot password</button>
+                <p id="auth-feedback" class="auth-feedback" aria-live="polite"></p>
+            </form>
+        </div>
+    </section>
+
+    <div class="app-shell auth-locked">
+        <header class="top-bar">
+            <div class="user-pill">
+                <div class="avatar"></div>
+                <div>
+                    <div class="hello">Welcome back</div>
+                    <div class="name">User</div>
+                </div>
+            </div>
+            <button class="icon-btn" onclick="openSettings()" aria-label="Settings">
+                <span>⚙️</span>
+            </button>
+            <button id="logout-btn" class="text-btn" onclick="signOutUser()" aria-label="Sign out">Sign out</button>
+        </header>
+
+        <main class="screens">
+            <section id="home-screen" class="screen is-active">
+                <div class="hero-card card">
+                    <div class="hero-head">
+                        <div>
+                            <h2>Days Clean</h2>
+                            <p class="muted">You are stronger than the urge.</p>
+                        </div>
+                        <button class="ghost-btn" onclick="updateCounter()">Refresh</button>
+                    </div>
+                    <div class="progress-ring-container">
+                        <svg class="progress-ring" width="140" height="140">
+                            <circle class="progress-ring-bg" cx="70" cy="70" r="52" stroke="rgba(255,255,255,0.2)" stroke-width="10" fill="transparent"/>
+                            <circle class="progress-ring-fg" cx="70" cy="70" r="52" stroke="url(#gradient)" stroke-width="10" fill="transparent"
+                                    stroke-dasharray="0 327" stroke-linecap="round"/>
+                            <defs>
+                                <linearGradient id="gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" style="stop-color:#ff9466;stop-opacity:1" />
+                                    <stop offset="100%" style="stop-color:#f6d365;stop-opacity:1" />
+                                </linearGradient>
+                            </defs>
+                        </svg>
+                        <div class="progress-text">
+                            <div id="day-counter" class="counter-number">0</div>
+                            <span class="progress-label">days</span>
+                        </div>
+                    </div>
+                    <div class="hero-actions">
+                        <button class="btn primary" onclick="openAI()">Talk to Coach</button>
+                        <button class="btn secondary" onclick="relapsePrompt()">I Relapsed</button>
+                    </div>
+                </div>
+
+                <div class="focus-row">
+                    <div class="card focus-card">
+                        <div class="card-title">Today’s Focus</div>
+                        <p>Pick one small win that moves you forward.</p>
+                        <div class="focus-actions">
+                            <button class="chip-btn" onclick="startExercise()">2‑Minute Calm</button>
+                            <button class="chip-btn" onclick="openModule('checkin')">Daily Check‑in</button>
+                        </div>
+                    </div>
+                    <div class="card focus-card">
+                        <div class="card-title">Quick Support</div>
+                        <p>If things feel heavy, pause and reset.</p>
+                        <div class="focus-actions">
+                            <button class="chip-btn" onclick="triggerSOS()">SOS Plan</button>
+                            <button class="chip-btn" onclick="navigate('tools')">Shield Tools</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="stats-strip">
+                    <div class="stat-mini">
+                        <span class="label">Money Saved</span>
+                        <strong id="money-saved-mini">$0.00</strong>
+                    </div>
+                    <div class="stat-mini">
+                        <span class="label">Time Saved</span>
+                        <strong id="time-saved-mini">0 hours</strong>
+                    </div>
+                    <div class="stat-mini">
+                        <span class="label">Mood</span>
+                        <strong id="mood-today">Check‑in</strong>
+                    </div>
+                </div>
+            </section>
+
+            <section id="tools-screen" class="screen">
+                <div class="section-head">
+                    <h2>Shield</h2>
+                    <p class="muted">Commitment tools for vulnerable moments.</p>
+                </div>
+
+                <div class="card shield-card block-section">
+                    <div class="card-title">Blocklist</div>
+                    <p class="muted small">Blocks are enforced only where the app has device‑level permissions.</p>
+
+                    <div class="input-row">
+                        <input type="text" id="url-input" placeholder="Add a site (e.g. betsite.com)">
+                        <button class="btn primary" onclick="addUrl()">Add</button>
+                    </div>
+
+                    <div class="search-box">
+                        <input type="text" id="site-search" placeholder="Quick add (Betway, Aviator...)" onkeyup="filterSuggestions()">
+                        <div id="suggestion-results" class="suggestion-box"></div>
+                    </div>
+
+                    <ul id="url-list" class="blocklist"></ul>
+                </div>
+
+                <div class="card shield-card">
+                    <div class="card-title">Shield Lock</div>
+                    <p class="muted small">Lock your list during high‑risk windows.</p>
+                    <div class="input-row">
+                        <select id="lock-duration">
+                            <option value="1">1 Hour</option>
+                            <option value="24">24 Hours</option>
+                            <option value="168">7 Days</option>
+                        </select>
+                        <button class="btn primary" onclick="activateStrict()">Lock My List</button>
+                    </div>
+                    <p id="timer-display" class="status-text">Status: Unlocked</p>
+                    <div id="strict-status-badge" class="status-badge" style="display: none;">
+                        <span id="status-text">Locked</span>
+                        <span id="countdown-timer">00:00</span>
+                    </div>
+                </div>
+
+                <div class="section-head">
+                    <h2>Grounding Kit</h2>
+                    <p class="muted">Short actions that reduce urges fast.</p>
+                </div>
+
+                <div class="tool-grid">
+                    <button class="tool-card" onclick="startExercise()">
+                        <span>🫁</span>
+                        <strong>Box Breathing</strong>
+                        <small>2 minutes</small>
+                    </button>
+                    <button class="tool-card" onclick="rideWave()">
+                        <span>🌊</span>
+                        <strong>Ride the Wave</strong>
+                        <small>15‑min timer</small>
+                    </button>
+                    <button class="tool-card" onclick="logCraving()">
+                        <span>📝</span>
+                        <strong>Log a Craving</strong>
+                        <small>Track triggers</small>
+                    </button>
+                    <button class="tool-card" onclick="openModule('health')">
+                        <span>❤️</span>
+                        <strong>Mood Check</strong>
+                        <small>How are you?</small>
+                    </button>
+                </div>
+
+                <div class="section-head">
+                    <h2>Support</h2>
+                    <p class="muted">Reach out and rebuild routines.</p>
+                </div>
+                <div class="tool-grid">
+                    <button class="tool-card" onclick="openTherapy()">
+                        <span>🧑‍⚕️</span>
+                        <strong>Therapists</strong>
+                        <small>Find support</small>
+                    </button>
+                    <button class="tool-card" onclick="openWellnessEvents()">
+                        <span>🏃‍♂️</span>
+                        <strong>Wellness Events</strong>
+                        <small>Meet others</small>
+                    </button>
+                    <button class="tool-card" onclick="openArticles()">
+                        <span>📚</span>
+                        <strong>Learn</strong>
+                        <small>Articles & skills</small>
+                    </button>
+                </div>
+            </section>
+
+            <section id="progress-screen" class="screen">
+                <div class="section-head">
+                    <h2>Progress</h2>
+                    <p class="muted">Track wins and patterns over time.</p>
+                </div>
+
+                <div class="summary-row">
+                    <div class="summary-card">
+                        <div class="summary-icon">😊</div>
+                        <div class="summary-content">
+                            <span class="summary-value" id="weekly-good-days">3</span>
+                            <span class="summary-label">Good Days</span>
+                        </div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-icon">🏃</div>
+                        <div class="summary-content">
+                            <span class="summary-value" id="weekly-activities">2</span>
+                            <span class="summary-label">Activities</span>
+                        </div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-icon">💰</div>
+                        <div class="summary-content">
+                            <span class="summary-value" id="weekly-savings">$210</span>
+                            <span class="summary-label">Saved</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card chart-card">
+                    <div class="card-title">Mood & Craving Trends</div>
+                    <canvas id="mood-chart"></canvas>
+                    <div class="trend-legend">
+                        <div class="legend-item">
+                            <span class="legend-color mood-color"></span>
+                            <span>Mood</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-color craving-color"></span>
+                            <span>Cravings</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="module-grid">
+                    <div class="module-card" onclick="openModule('sobriety')">
+                        <div class="icon-wrapper purple"><i data-lucide="flame"></i></div>
+                        <h3>Core Sobriety</h3>
+                        <p>Streak & milestones</p>
+                    </div>
+                    <div class="module-card" onclick="openModule('money')">
+                        <div class="icon-wrapper gold"><i data-lucide="banknote"></i></div>
+                        <h3>Money & Time</h3>
+                        <p>Recovery gains</p>
+                    </div>
+                    <div class="module-card" onclick="openModule('health')">
+                        <div class="icon-wrapper pink"><i data-lucide="heart-pulse"></i></div>
+                        <h3>Health & Mood</h3>
+                        <p>Craving journal</p>
+                    </div>
+                    <div class="module-card" onclick="openModule('activity')">
+                        <div class="icon-wrapper blue"><i data-lucide="zap"></i></div>
+                        <h3>Activity</h3>
+                        <p>Healthy routines</p>
+                    </div>
+                    <div class="module-card" onclick="openModule('stability')">
+                        <div class="icon-wrapper green"><i data-lucide="home"></i></div>
+                        <h3>Stability</h3>
+                        <p>Life balance</p>
+                    </div>
+                    <div class="module-card" onclick="openModule('checkin')">
+                        <div class="icon-wrapper teal"><i data-lucide="calendar-check"></i></div>
+                        <h3>Daily Check‑in</h3>
+                        <p>Small daily wins</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="community-screen" class="screen">
+                <div class="section-head">
+                    <h2>Community</h2>
+                    <p class="muted">Share your journey anonymously.</p>
+                </div>
+                <div class="post-form">
+                    <textarea id="post-text" placeholder="Share your progress or ask for support..."></textarea>
+                    <button onclick="postToCommunity()" class="btn primary">Share Post</button>
+                </div>
+                <div id="posts-container"></div>
+            </section>
+
+            <section id="coach-screen" class="screen">
+                <div class="section-head">
+                    <h2>Coach</h2>
+                    <p class="muted">Short, practical guidance. Responses are capped at 150 words.</p>
+                </div>
+                <div class="card chat-card">
+                    <div id="chat-box" class="chat-box"></div>
+                    <div class="chat-input-row">
+                        <input id="user-msg" type="text" placeholder="What’s on your mind?">
+                        <button class="btn primary" onclick="sendMessage()">Send</button>
+                    </div>
+                    <div class="quick-prompts">
+                        <button class="chip-btn" onclick="document.getElementById('user-msg').value='I have a strong urge right now'; sendMessage()">Strong urge</button>
+                        <button class="chip-btn" onclick="document.getElementById('user-msg').value='I slipped and I feel bad'; sendMessage()">I slipped</button>
+                        <button class="chip-btn" onclick="document.getElementById('user-msg').value='Give me a short grounding exercise'; sendMessage()">Grounding</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <nav class="bottom-nav">
+            <div class="nav-item active" onclick="navigate('home', event)" title="Home">
+                <span>🏠</span>
+                <span>Home</span>
+            </div>
+            <div class="nav-item" onclick="navigate('tools', event)" title="Shield & Tools">
+                <span>🛡️</span>
+                <span>Shield</span>
+            </div>
+            <div class="nav-item" onclick="navigate('progress', event)" title="Progress">
+                <span>📈</span>
+                <span>Progress</span>
+            </div>
+            <div class="nav-item" onclick="navigate('community', event)" title="Community">
+                <span>👥</span>
+                <span>Community</span>
+            </div>
+            <div class="nav-item" onclick="navigate('coach', event)" title="Coach">
+                <span>💬</span>
+                <span>Coach</span>
+            </div>
+        </nav>
+    </div>
+
+    <div id="settings-modal" class="modal">
+        <div class="modal-content settings-modal-content">
+            <div class="modal-header">
+                <span>Settings</span>
+                <button onclick="closeSettings()">×</button>
+            </div>
+            <div class="settings-content">
+                <div class="settings-section user-profile">
+                    <div class="profile-header">
+                        <div class="profile-avatar">👤</div>
+                        <div class="profile-info">
+                            <h3>Welcome back, User</h3>
+                            <p id="settings-streak">Days Sober: 0</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <h4>Appearance</h4>
+                    <div class="setting-item toggle-item">
+                        <label>Dark Mode</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="dark-mode-toggle" onchange="toggleDarkMode()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <h4>Recovery Configuration</h4>
+                    <div class="setting-item">
+                        <label>Sober Start Date</label>
+                        <input type="datetime-local" id="sober-date" onchange="updateSoberDate()">
+                    </div>
+                    <div class="setting-item">
+                        <label>Daily Pledge Time</label>
+                        <input type="time" id="pledge-time" value="08:00" onchange="updatePledgeTime()">
+                    </div>
+                    <div class="setting-item">
+                        <label>Cost per Day ($)</label>
+                        <input type="number" id="daily-cost" placeholder="50" onchange="updateDailyCost()">
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <h4>Notifications</h4>
+                    <div class="setting-item toggle-item">
+                        <label>Morning Pledge Reminder</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="morning-pledge" checked onchange="updateNotificationSettings()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item toggle-item">
+                        <label>Evening Review</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="evening-review" checked onchange="updateNotificationSettings()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item toggle-item">
+                        <label>Milestone Alerts</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="milestone-alerts" checked onchange="updateNotificationSettings()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <h4>Security & Privacy</h4>
+                    <div class="setting-item toggle-item">
+                        <label>Biometric Lock (FaceID/Fingerprint)</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="biometric-lock" onchange="updateBiometricLock()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item toggle-item">
+                        <label>Hide App Icon</label>
+                        <label class="toggle">
+                            <input type="checkbox" id="hide-app-icon" onchange="updateAppVisibility()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item">
+                        <label>Passcode (4 digits)</label>
+                        <input type="password" id="passcode" placeholder="****" onchange="updatePasscode()">
+                    </div>
+                </div>
+
+                <div class="settings-section">
+                    <h4>Emergency Contact</h4>
+                    <div class="setting-item">
+                        <label>Name</label>
+                        <input type="text" id="emergency-name" placeholder="Trusted person">
+                    </div>
+                    <div class="setting-item">
+                        <label>Phone Number</label>
+                        <input type="tel" id="emergency-number" placeholder="+1 555 123 4567">
+                    </div>
+                    <button class="btn primary" onclick="updateEmergencyContact()">Save Contact</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="therapy-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>Therapists</span>
+                <button onclick="closeTherapy()">×</button>
+            </div>
+            <div class="therapists-list">
+                <div class="therapist">
+                    <h4>Dr. Sarah Johnson</h4>
+                    <p>Specializes in: Gambling Addiction, CBT</p>
+                    <p>Rates: $120/session</p>
+                    <button>Contact</button>
+                </div>
+                <div class="therapist">
+                    <h4>Dr. Michael Chen</h4>
+                    <p>Specializes in: Drug Addiction, CBT</p>
+                    <p>Rates: $100/session</p>
+                    <button>Contact</button>
+                </div>
+                <div class="therapist">
+                    <h4>Dr. Emily Davis</h4>
+                    <p>Specializes in: Alcohol Addiction, Family Therapy</p>
+                    <p>Rates: $110/session</p>
+                    <button>Contact</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="events-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>Wellness Events</span>
+                <button onclick="closeEvents()">×</button>
+            </div>
+            <div class="events-list">
+                <div class="event">
+                    <h4>Community Walk</h4>
+                    <p>Date: Every Saturday, 8 AM</p>
+                    <p>Join us for a relaxing morning walk in the park. Great for meeting others in recovery.</p>
+                </div>
+                <div class="event">
+                    <h4>Mountain Hike Challenge</h4>
+                    <p>Date: March 15, 10 AM</p>
+                    <p>A guided hike to build physical and mental strength. All levels welcome.</p>
+                </div>
+                <div class="event">
+                    <h4>Recovery Support Group</h4>
+                    <p>Date: Every Tuesday, 7 PM</p>
+                    <p>Weekly meeting to share experiences and support each other.</p>
+                </div>
+                <div class="event">
+                    <h4>Yoga & Mindfulness</h4>
+                    <p>Date: Thursdays, 6 PM</p>
+                    <p>Free yoga sessions focused on mindfulness and stress reduction.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="articles-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>Articles & Exercises</span>
+                <button onclick="closeArticles()">×</button>
+            </div>
+            <div class="articles-list">
+                <div class="article">
+                    <h4>Understanding Triggers</h4>
+                    <p>Learn to identify and manage your addiction triggers...</p>
+                    <button>Read More</button>
+                </div>
+                <div class="article">
+                    <h4>Breathing Exercises for Cravings</h4>
+                    <p>Simple techniques to calm your mind during urges...</p>
+                    <button>Read More</button>
+                </div>
+                <div class="article">
+                    <h4>Building Healthy Habits</h4>
+                    <p>Replace addictive behaviors with positive routines...</p>
+                    <button>Read More</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="sobriety-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>🔥 Sobriety Stats</span>
+                <button onclick="closeStatsModal('sobriety-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="current-streak">
+                    <div class="streak-display">
+                        🔥 <span id="current-streak-display">0</span>
+                    </div>
+                    <p>Current Streak</p>
+                </div>
+                <div class="detailed-stats">
+                    <div class="stat-item">
+                        <h4>Best Record</h4>
+                        <p>🔥 <span id="best-record">0</span> days</p>
+                    </div>
+                    <div class="stat-item">
+                        <h4>Good Days</h4>
+                        <p>😊 <span id="good-days">0</span></p>
+                    </div>
+                    <div class="stat-item">
+                        <h4>Bad Days</h4>
+                        <p>😞 <span id="bad-days">0</span></p>
+                    </div>
+                    <div class="stat-item">
+                        <h4>Milestones</h4>
+                        <div id="milestones-list"></div>
+                    </div>
+                    <div class="stat-item">
+                        <h4>Projected Goal</h4>
+                        <input type="number" id="goal-days" placeholder="Set goal in days">
+                        <button onclick="setGoal()">Set Goal</button>
+                        <p id="goal-progress">0% to goal</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="savings-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>💰 Money & Time Saved</span>
+                <button onclick="closeStatsModal('savings-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="savings-inputs">
+                    <div class="input-group">
+                        <label>Daily spending on addiction ($):</label>
+                        <input type="number" id="daily-spending" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>Daily time spent on addiction (hours):</label>
+                        <input type="number" id="daily-time" placeholder="0">
+                    </div>
+                    <button onclick="calculateSavings()">Calculate Savings</button>
+                </div>
+                <div class="savings-infographics">
+                    <div class="savings-card money-card">
+                        <div class="card-icon">💵</div>
+                        <div class="card-content">
+                            <h4>Money Saved</h4>
+                            <div class="card-value" id="money-saved-display">$0.00</div>
+                            <div class="card-subtitle">Since your recovery began</div>
+                        </div>
+                        <div class="card-visual">
+                            <div class="money-stack" id="money-stack"></div>
+                        </div>
+                    </div>
+                    <div class="savings-card time-card">
+                        <div class="card-icon">⏰</div>
+                        <div class="card-content">
+                            <h4>Time Saved</h4>
+                            <div class="card-value" id="time-saved-display">0 hours</div>
+                            <div class="card-subtitle">Reclaimed for your life</div>
+                        </div>
+                        <div class="card-visual">
+                            <div class="time-circle" id="time-circle"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="alternatives-section">
+                    <h4>🎁 What You Could Buy Instead</h4>
+                    <div class="alternatives-grid">
+                        <div class="alternative-item" data-cost="50">
+                            <div class="alternative-icon">☕</div>
+                            <div class="alternative-content">
+                                <h5>Coffee Subscription</h5>
+                                <p>$50/month</p>
+                            </div>
+                        </div>
+                        <div class="alternative-item" data-cost="100">
+                            <div class="alternative-icon">🎧</div>
+                            <div class="alternative-content">
+                                <h5>Wireless Headphones</h5>
+                                <p>$100</p>
+                            </div>
+                        </div>
+                        <div class="alternative-item" data-cost="200">
+                            <div class="alternative-icon">📱</div>
+                            <div class="alternative-content">
+                                <h5>Phone Upgrade</h5>
+                                <p>$200</p>
+                            </div>
+                        </div>
+                        <div class="alternative-item" data-cost="500">
+                            <div class="alternative-icon">✈️</div>
+                            <div class="alternative-content">
+                                <h5>Weekend Getaway</h5>
+                                <p>$500</p>
+                            </div>
+                        </div>
+                        <div class="alternative-item" data-cost="1000">
+                            <div class="alternative-icon">💻</div>
+                            <div class="alternative-content">
+                                <h5>New Laptop</h5>
+                                <p>$1000</p>
+                            </div>
+                        </div>
+                        <div class="alternative-item" data-cost="2000">
+                            <div class="alternative-icon">🏖️</div>
+                            <div class="alternative-content">
+                                <h5>Beach Vacation</h5>
+                                <p>$2000</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="alternative-suggestion" id="alternative-suggestion">
+                        <p>💡 With your savings, you could afford a <strong>Coffee Subscription</strong>!</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="health-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>❤️ Health & Behavioral Insights</span>
+                <button onclick="closeStatsModal('health-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="grounding-exercise">
+                    <h4>🧘 Grounding Exercise of the Day</h4>
+                    <div class="exercise-card" id="daily-exercise">
+                        <div class="exercise-icon">🫁</div>
+                        <div class="exercise-content">
+                            <h5 id="exercise-title">Box Breathing</h5>
+                            <p id="exercise-description">Inhale for 4 counts, hold for 4, exhale for 4, hold for 4. Repeat 4 times.</p>
+                            <button onclick="startExercise()" class="exercise-btn">Start Exercise</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="mood-section">
+                    <h4>Daily Mood Check</h4>
+                    <div class="mood-emojis">
+                        <button onclick="logMood('overwhelmed')" class="mood-btn overwhelmed">😩 Overwhelmed</button>
+                        <button onclick="logMood('disappointed')" class="mood-btn disappointed">😞 Disappointed</button>
+                        <button onclick="logMood('bad')" class="mood-btn bad">☹️ Bad Day</button>
+                        <button onclick="logMood('relieved')" class="mood-btn relieved">😌 Relieved</button>
+                        <button onclick="logMood('close')" class="mood-btn close">😅 Close Call</button>
+                        <button onclick="logMood('high')" class="mood-btn high">😁 High Energy</button>
+                    </div>
+                    <div class="mood-history">
+                        <h5>Recent Moods</h5>
+                        <div id="mood-history-list" class="mood-history-grid"></div>
+                    </div>
+                </div>
+                <div class="craving-journal">
+                    <h4>📝 Craving Journal</h4>
+                    <div class="journal-entry">
+                        <div class="journal-inputs">
+                            <div class="journal-field">
+                                <label>What triggered the craving?</label>
+                                <input type="text" id="craving-trigger" placeholder="e.g., Stress, Boredom, Social situation...">
+                            </div>
+                            <div class="journal-field">
+                                <label>What helped you cope?</label>
+                                <input type="text" id="craving-coping" placeholder="e.g., Deep breathing, Exercise, Talking to friend...">
+                            </div>
+                            <div class="journal-field">
+                                <label>Intensity (1-10)</label>
+                                <input type="range" id="craving-intensity" min="1" max="10" value="5">
+                                <span id="intensity-value">5</span>
+                            </div>
+                        </div>
+                        <button onclick="saveCravingEntry()" class="journal-btn">Save Entry</button>
+                    </div>
+                    <div class="craving-history">
+                        <h5>Recent Entries</h5>
+                        <div id="craving-history-list"></div>
+                    </div>
+                </div>
+                <div class="craving-section">
+                    <h4>Craving Management</h4>
+                    <button onclick="logCraving()" class="log-craving-btn">Log a Craving</button>
+                    <div class="craving-stats">
+                        <p>Average Duration: <span id="avg-duration">0</span> minutes</p>
+                        <p>Success Rate: <span id="success-rate">0</span> Cravings / 0 Relapses</p>
+                    </div>
+                </div>
+                <div class="crisis-section">
+                    <button onclick="triggerSOS()" class="sos-button">🚨 SOS - I'm Overwhelmed</button>
+                    <div id="sos-options" style="display: none;">
+                        <h4>Choose a Grounding Exercise:</h4>
+                        <button onclick="startBreathing()">🫁 Breathe (Box Breathing)</button>
+                        <button onclick="startDistraction()">🎯 Distract Me (Category Game)</button>
+                        <button onclick="callSomeone()">📞 Talk to Someone</button>
+                        <button onclick="rideWave()">🌊 Ride the Wave (15-min Timer)</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="activity-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>🏃 Activity Logging</span>
+                <button onclick="closeStatsModal('activity-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="activity-input">
+                    <select id="activity-type">
+                        <option value="">Select Activity</option>
+                        <option value="exercise">Exercise</option>
+                        <option value="meditation">Meditation</option>
+                        <option value="journaling">Journaling</option>
+                        <option value="reading">Reading</option>
+                        <option value="socializing">Socializing</option>
+                        <option value="other">Other</option>
+                    </select>
+                    <button onclick="logActivity()">Log Activity</button>
+                </div>
+                <div class="activity-history">
+                    <h4>Recent Activities</h4>
+                    <div id="activity-history-list"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="stability-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>🏠 Life Stability</span>
+                <button onclick="closeStatsModal('stability-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="stability-ratings">
+                    <div class="rating-item">
+                        <label>Relationships (1-10):</label>
+                        <div class="rating-scale">
+                            <span id="relationships-prev"></span>
+                            <input type="range" id="relationships-rating" min="1" max="10" value="5">
+                            <span id="relationships-current">5</span>
+                        </div>
+                    </div>
+                    <div class="rating-item">
+                        <label>Housing Stability (1-10):</label>
+                        <div class="rating-scale">
+                            <span id="housing-prev"></span>
+                            <input type="range" id="housing-rating" min="1" max="10" value="5">
+                            <span id="housing-current">5</span>
+                        </div>
+                    </div>
+                    <div class="rating-item">
+                        <label>Employment Status (1-10):</label>
+                        <div class="rating-scale">
+                            <span id="employment-prev"></span>
+                            <input type="range" id="employment-rating" min="1" max="10" value="5">
+                            <span id="employment-current">5</span>
+                        </div>
+                    </div>
+                    <button onclick="saveStabilityRatings()">Save Ratings</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="checkin-modal" class="modal stats-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>✅ Daily Check-in</span>
+                <button onclick="closeStatsModal('checkin-modal')">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="daily-checkin">
+                    <button onclick="completeDailyCheckin()" class="checkin-button">✅ Complete Daily Check-in</button>
+                    <div id="checkin-result" style="display: none;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="script.js"></script>
+    <script src="stats_functions.js"></script>
+</body>
+</html>
