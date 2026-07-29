@@ -1,0 +1,11 @@
+# StillFiti App + Server Runner Script
+# ───────────────────────────────────
+
+# 1. Start the Node.js backend server in a separate window
+Write-Host "🌿 Starting Sage AI Coach Server..." -ForegroundColor Green
+Start-Process node -ArgumentList "server.js" -WorkingDirectory $PSScriptRoot
+
+# 2. Navigate to mobile and start the Flutter app
+Write-Host "📱 Launching Flutter Mobile App..." -ForegroundColor Green
+Set-Location "$PSScriptRoot/mobile"
+flutter run

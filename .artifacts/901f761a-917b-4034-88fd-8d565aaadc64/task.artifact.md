@@ -1,0 +1,3 @@
+- [x] Remove `startNodeServer` task from `mobile/android/app/build.gradle.kts`
+- [x] Remove `preBuild` dependency from `mobile/android/app/build.gradle.kts`
+- [x] Verify Gradle file content
