@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1055,11 +1057,22 @@ class ShieldScreen extends StatelessWidget {
           _ShieldTile(
             icon: Icons.vpn_lock_outlined,
             title: 'Web Guard',
-            subtitle: 'Block gambling sites and apps.',
+            subtitle: 'Block addictive sites system-wide.',
             onTap: () {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (context) => const WebGuardScreen()),
+              );
+            },
+          ),
+          _ShieldTile(
+            icon: Icons.apps_outlined,
+            title: 'App Blocker',
+            subtitle: 'Permanently block apps feeding your addiction.',
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const AppBlockerScreen()),
               );
             },
           ),
@@ -1702,38 +1715,138 @@ class WebGuardScreen extends StatefulWidget {
 }
 
 class _WebGuardScreenState extends State<WebGuardScreen> {
+  static const _channel = MethodChannel('stillfiti/blocker');
   final _urlController = TextEditingController();
-  List<String> _blockedUrls = [];
+  List<String> _blockedDomains = [];
+  bool _isVpnActive = false;
+
+  final Map<String, String> _nameSearchDict = {
+    'instagram': 'instagram.com',
+    'tiktok': 'tiktok.com',
+    'facebook': 'facebook.com',
+    'twitter': 'x.com',
+    'x': 'x.com',
+    'bet365': 'bet365.com',
+    'stake': 'stake.com',
+    'pokerstars': 'pokerstars.com',
+    'draftkings': 'draftkings.com',
+    'fanduel': 'fanduel.com',
+    'youtube': 'youtube.com',
+    'reddit': 'reddit.com',
+    'pornhub': 'pornhub.com',
+    'xvideos': 'xvideos.com',
+  };
 
   @override
   void initState() {
     super.initState();
-    _loadBlockedUrls();
+    _loadState();
   }
 
-  Future<void> _loadBlockedUrls() async {
+  Future<void> _loadState() async {
     final prefs = await SharedPreferences.getInstance();
+    final domains = prefs.getStringList('blockedDomains') ?? [];
+    bool vpnRunning = false;
+    try {
+      vpnRunning = await _channel.invokeMethod<bool>('isVpnRunning') ?? false;
+    } catch (_) {}
+
     setState(() {
-      _blockedUrls =
-          prefs.getStringList('blockedUrls') ??
-          ['betting-site.com', 'online-casino.net'];
+      _blockedDomains = domains;
+      _isVpnActive = vpnRunning;
     });
   }
 
-  Future<void> _saveBlockedUrls() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('blockedUrls', _blockedUrls);
+  Future<void> _toggleVpn(bool enable) async {
+    try {
+      if (enable) {
+        final success = await _channel.invokeMethod<bool>('startVpn') ?? false;
+        setState(() => _isVpnActive = success);
+      } else {
+        await _channel.invokeMethod('stopVpn');
+        setState(() => _isVpnActive = false);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('VPN Error: $e')),
+      );
+    }
   }
 
-  void _addUrl() async {
-    final url = _urlController.text.trim().toLowerCase();
-    if (url.isNotEmpty && !_blockedUrls.contains(url)) {
+  String _cleanUrl(String raw) {
+    var cleaned = raw.trim().toLowerCase();
+    cleaned = cleaned.replaceAll(RegExp(r'^https?://'), '');
+    cleaned = cleaned.replaceAll(RegExp(r'^www\.'), '');
+    if (cleaned.contains('/')) {
+      cleaned = cleaned.split('/').first;
+    }
+    return cleaned;
+  }
+
+  void _addDomain() async {
+    final input = _urlController.text.trim().toLowerCase();
+    if (input.isEmpty) return;
+
+    final domain = _nameSearchDict[input] ?? _cleanUrl(input);
+
+    if (domain.isNotEmpty && !_blockedDomains.contains(domain)) {
+      final prefs = await SharedPreferences.getInstance();
       setState(() {
-        _blockedUrls.add(url);
+        _blockedDomains.add(domain);
         _urlController.clear();
       });
-      await _saveBlockedUrls();
+      await prefs.setStringList('blockedDomains', _blockedDomains);
+
+      // Auto-start VPN if adding first domain
+      if (!_isVpnActive) {
+        _toggleVpn(true);
+      }
     }
+  }
+
+  void _requestUnblock(String domain) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('⚠️ Warning: Permanent Unblock'),
+        content: const Text(
+          'Removing a block will RESET YOUR CLEAN STREAK to Day 0.\n\n'
+          'You will also be required to complete a 60-minute cooling-off period '
+          'and state your reason before the block is removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel / Keep Block'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFB42318),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => UnblockCooloffScreen(
+                    item: domain,
+                    type: 'domain',
+                    onUnblockSuccess: () async {
+                      setState(() => _blockedDomains.remove(domain));
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setStringList('blockedDomains', _blockedDomains);
+                    },
+                  ),
+                ),
+              );
+            },
+            child: const Text('Start 60-Min Timer'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1757,22 +1870,74 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Block Sites',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+            // Status Banner
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              decoration: BoxDecoration(
+                color: _isVpnActive
+                    ? const Color(0xFF4E6752).withValues(alpha: 0.15)
+                    : Colors.red.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: _isVpnActive ? const Color(0xFF4E6752) : Colors.red,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _isVpnActive ? Icons.shield : Icons.shield_outlined,
+                    color: _isVpnActive ? const Color(0xFF4E6752) : Colors.red,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _isVpnActive ? 'Web Shield Active' : 'Web Shield Off',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: _isVpnActive
+                                ? const Color(0xFF2D332F)
+                                : Colors.red,
+                          ),
+                        ),
+                        Text(
+                          _isVpnActive
+                              ? 'Blocking ${_blockedDomains.length} domains system-wide'
+                              : 'Tap switch to enable filtering',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _isVpnActive,
+                    activeThumbColor: const Color(0xFF4E6752),
+                    onChanged: _toggleVpn,
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 24),
             const Text(
-              'Add URLs you want to stay away from.\nWe will help you keep them closed.',
-              style: TextStyle(color: Color(0xFF779381), fontSize: 15),
+              'Block Addictive Sites',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 6),
+            const Text(
+              'Enter a domain (e.g. instagram.com) or search term (e.g. tiktok).',
+              style: TextStyle(color: Color(0xFF779381), fontSize: 14),
+            ),
+            const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
                   child: StillTextField(
                     controller: _urlController,
-                    label: 'Website URL (e.g. site.com)',
+                    label: 'Website or Name (e.g. tiktok)',
                     icon: Icons.link,
                   ),
                 ),
@@ -1785,67 +1950,358 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: IconButton(
-                    onPressed: _addUrl,
+                    onPressed: _addDomain,
                     icon: const Icon(Icons.add, color: Colors.white),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 32),
-            const Text(
-              'Currently Blocked',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFFB5A793),
-              ),
+            const SizedBox(height: 24),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Permanently Blocked',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFB5A793),
+                  ),
+                ),
+                Text(
+                  '${_blockedDomains.length} sites',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: ListView.builder(
-                itemCount: _blockedUrls.length,
-                itemBuilder: (context, index) {
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE6E0D8)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.public,
-                          size: 20,
-                          color: Color(0xFFB2C2B8),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _blockedUrls[index],
-                            style: const TextStyle(fontWeight: FontWeight.w500),
+              child: _blockedDomains.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No domains blocked yet.\nAdd domains above to protect your recovery.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: _blockedDomains.length,
+                      itemBuilder: (context, index) {
+                        final domain = _blockedDomains[index];
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
                           ),
-                        ),
-                        IconButton(
-                          onPressed: () async {
-                            setState(() => _blockedUrls.removeAt(index));
-                            await _saveBlockedUrls();
-                          },
-                          icon: const Icon(
-                            Icons.close,
-                            size: 20,
-                            color: Color(0xFFB42318),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFE6E0D8)),
                           ),
-                        ),
-                      ],
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.public_off,
+                                size: 20,
+                                color: Color(0xFFB42318),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  domain,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => _requestUnblock(domain),
+                                icon: const Icon(
+                                  Icons.lock_open,
+                                  size: 20,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AppBlockerScreen extends StatefulWidget {
+  const AppBlockerScreen({super.key});
+
+  @override
+  State<AppBlockerScreen> createState() => _AppBlockerScreenState();
+}
+
+class _AppBlockerScreenState extends State<AppBlockerScreen>
+    with WidgetsBindingObserver {
+  static const _channel = MethodChannel('stillfiti/blocker');
+  List<Map<String, String>> _installedApps = [];
+  List<String> _blockedApps = [];
+  bool _isAccessibilityEnabled = false;
+  bool _isLoading = true;
+  String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadAppsAndState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadAppsAndState();
+    }
+  }
+
+  Future<void> _loadAppsAndState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedBlocked = prefs.getStringList('blockedApps') ?? [];
+
+    List<Map<String, String>> apps = [];
+    bool accessibilityOn = false;
+
+    try {
+      final rawApps = await _channel.invokeListMethod<Map>('getInstalledApps');
+      if (rawApps != null) {
+        apps = rawApps.map((e) => Map<String, String>.from(e)).toList();
+      }
+      accessibilityOn =
+          await _channel.invokeMethod<bool>('isAccessibilityEnabled') ?? false;
+    } catch (e) {
+      debugPrint('Error loading installed apps: $e');
+    }
+
+    setState(() {
+      _installedApps = apps;
+      _blockedApps = savedBlocked;
+      _isAccessibilityEnabled = accessibilityOn;
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _toggleAppBlock(String packageName, String appName) async {
+    final isBlocked = _blockedApps.contains(packageName);
+
+    if (isBlocked) {
+      // Unblock request -> Require 60-min cool-off timer
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('⚠️ Unblock $appName?'),
+          content: const Text(
+            'Removing this block WILL RESET YOUR STREAK to Day 0.\n\n'
+            'You must complete a 60-minute cooling-off period before the app is unlocked.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel / Stay Protected'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFB42318),
+                foregroundColor: Colors.white,
               ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => UnblockCooloffScreen(
+                      item: appName,
+                      type: 'app',
+                      onUnblockSuccess: () async {
+                        setState(() => _blockedApps.remove(packageName));
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setStringList('blockedApps', _blockedApps);
+                      },
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Start 60-Min Timer'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      // Block app
+      setState(() => _blockedApps.add(packageName));
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('blockedApps', _blockedApps);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filteredApps = _installedApps.where((app) {
+      final name = app['name'] ?? '';
+      return name.toLowerCase().contains(_searchQuery.toLowerCase());
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.chevron_left),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'App Blocker',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        ),
+        centerTitle: true,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!_isAccessibilityEnabled) ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.amber.shade700),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded,
+                        color: Colors.amber.shade800, size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text(
+                            'Accessibility Setup Required',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Text(
+                            'StillFitii needs accessibility permission to block apps.',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF4E6752),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () async {
+                        await _channel.invokeMethod('openAccessibilitySettings');
+                      },
+                      child: const Text('Enable'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+            const Text(
+              'Permanently Block Apps',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Select apps to block permanently. Attempting to open them will launch the StillFitii Shield.',
+              style: TextStyle(color: Color(0xFF779381), fontSize: 14),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              decoration: InputDecoration(
+                hintText: 'Search installed apps...',
+                prefixIcon: const Icon(Icons.search),
+                filled: true,
+                fillColor: Theme.of(context).colorScheme.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: const BorderSide(color: Color(0xFFE6E0D8)),
+                ),
+              ),
+              onChanged: (val) => setState(() => _searchQuery = val),
+            ),
+            const SizedBox(height: 20),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : filteredApps.isEmpty
+                      ? const Center(child: Text('No apps found'))
+                      : ListView.builder(
+                          itemCount: filteredApps.length,
+                          itemBuilder: (context, index) {
+                            final app = filteredApps[index];
+                            final pkg = app['packageName'] ?? '';
+                            final name = app['name'] ?? '';
+                            final isBlocked = _blockedApps.contains(pkg);
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: isBlocked
+                                    ? Colors.red.withValues(alpha: 0.08)
+                                    : Theme.of(context).colorScheme.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isBlocked
+                                      ? Colors.red.withValues(alpha: 0.3)
+                                      : const Color(0xFFE6E0D8),
+                                ),
+                              ),
+                              child: ListTile(
+                                leading: Icon(
+                                  isBlocked ? Icons.lock : Icons.android,
+                                  color: isBlocked
+                                      ? const Color(0xFFB42318)
+                                      : const Color(0xFF4E6752),
+                                ),
+                                title: Text(
+                                  name,
+                                  style: TextStyle(
+                                    fontWeight: isBlocked
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  pkg,
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.grey),
+                                ),
+                                trailing: Switch(
+                                  value: isBlocked,
+                                  activeThumbColor: const Color(0xFFB42318),
+                                  onChanged: (_) => _toggleAppBlock(pkg, name),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
             ),
           ],
         ),
@@ -5639,6 +6095,405 @@ class _StillTextFieldState extends State<StillTextField> {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: const BorderSide(color: Color(0xFFB2C2B8), width: 1.5),
+        ),
+      ),
+    );
+  }
+}
+
+/// Deterrent System Screen:
+/// 1. 15-Minute Cooling-off Timer (Closing app resets timer)
+/// 2. Re-commitment Ceremony (Must re-type personal reason before block is lifted)
+/// 3. Streak Reset to Day 0 upon completion
+class UnblockCooloffScreen extends StatefulWidget {
+  final String item;
+  final String type; // 'domain' or 'app'
+  final Future<void> Function() onUnblockSuccess;
+
+  const UnblockCooloffScreen({
+    super.key,
+    required this.item,
+    required this.type,
+    required this.onUnblockSuccess,
+  });
+
+  @override
+  State<UnblockCooloffScreen> createState() => _UnblockCooloffScreenState();
+}
+
+class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
+    with WidgetsBindingObserver {
+  static const int _totalSeconds = 15 * 60; // 15 minutes
+  int _remainingSeconds = _totalSeconds;
+  Timer? _timer;
+  bool _timerFinished = false;
+
+  final TextEditingController _reasonController = TextEditingController();
+  final String _targetReason =
+      "I choose my long-term freedom and recovery over short-term temptation.";
+  bool _isReasonMatched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startTimer();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Spec: "Closing the app resets the timer."
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _resetTimer();
+    }
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (_remainingSeconds > 0) {
+        setState(() {
+          _remainingSeconds--;
+        });
+      } else {
+        _timer?.cancel();
+        setState(() {
+          _timerFinished = true;
+        });
+      }
+    });
+  }
+
+  void _resetTimer() {
+    if (_timerFinished) return; // Don't reset if already completed
+    _timer?.cancel();
+    setState(() {
+      _remainingSeconds = _totalSeconds;
+    });
+    _startTimer();
+  }
+
+  String get _formattedTime {
+    final mins = (_remainingSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (_remainingSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  Future<void> _completeUnblock() async {
+    final prefs = await SharedPreferences.getInstance();
+    // 1. Streak Reset — Clean date resets to today (Day 0)
+    await prefs.setString('cleanDate', DateTime.now().toIso8601String());
+
+    // 2. Execute caller unblock logic
+    await widget.onUnblockSuccess();
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Block removed. Clean streak has been reset to Day 0.',
+        ),
+        backgroundColor: Color(0xFFB42318),
+      ),
+    );
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = 1.0 - (_remainingSeconds / _totalSeconds);
+
+    return PopScope(
+      canPop: false, // Prevent easy back swipe during cooloff
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Exit Cooloff Timer?'),
+              content: const Text(
+                'Leaving this screen will cancel your unblock request and reset the timer. Your block remains active.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Stay & Wait'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Exit (Keep Blocked)'),
+                ),
+              ],
+            ),
+          );
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0F1A12),
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.close, color: Color(0xFFF9F7F2)),
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          title: const Text(
+            'Cooling-Off Ceremony',
+            style: TextStyle(color: Color(0xFFF9F7F2), fontSize: 18),
+          ),
+          centerTitle: true,
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  const SizedBox(height: 12),
+                  // Target Header
+                  Text(
+                    'UNBLOCKING ${widget.type.toUpperCase()}',
+                    style: const TextStyle(
+                      color: Color(0xFF5E7A67),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.item,
+                    style: const TextStyle(
+                      color: Color(0xFFF9F7F2),
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+
+                  if (!_timerFinished) ...[
+                    // Phase 1: 15-Minute Cooling Off Timer
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 220,
+                          height: 220,
+                          child: CircularProgressIndicator(
+                            value: progress,
+                            strokeWidth: 10,
+                            backgroundColor: const Color(0xFF1E2F22),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFF6B9975),
+                            ),
+                          ),
+                        ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _formattedTime,
+                              style: const TextStyle(
+                                color: Color(0xFFF9F7F2),
+                                fontSize: 44,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 2,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'COOLING OFF',
+                              style: TextStyle(
+                                color: Color(0xFF8FA896),
+                                fontSize: 11,
+                                letterSpacing: 1.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 36),
+
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF161F18),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFF2E4D35)),
+                      ),
+                      child: Row(
+                        children: const [
+                          Icon(Icons.info_outline,
+                              color: Color(0xFF6B9975), size: 22),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Closing or switching away from the app will reset the 15-minute timer. Cravings peak and pass within this window.',
+                              style: TextStyle(
+                                color: Color(0xFF8FA896),
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    // Phase 2: Re-commitment Ceremony
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E2F22),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF6B9975)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.edit_note,
+                                  color: Color(0xFF6B9975), size: 24),
+                              SizedBox(width: 10),
+                              Text(
+                                'Re-commitment Ceremony',
+                                style: TextStyle(
+                                  color: Color(0xFFF9F7F2),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'To confirm this unblock, re-type your personal recovery commitment word-for-word:',
+                            style: TextStyle(
+                              color: Color(0xFF8FA896),
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F1A12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '"$_targetReason"',
+                              style: const TextStyle(
+                                color: Color(0xFFF9F7F2),
+                                fontSize: 13,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          TextField(
+                            controller: _reasonController,
+                            style: const TextStyle(color: Color(0xFFF9F7F2)),
+                            maxLines: 2,
+                            onChanged: (text) {
+                              setState(() {
+                                _isReasonMatched =
+                                    text.trim() == _targetReason;
+                              });
+                            },
+                            decoration: InputDecoration(
+                              hintText: 'Type commitment phrase here...',
+                              hintStyle:
+                                  const TextStyle(color: Color(0xFF5E7A67)),
+                              filled: true,
+                              fillColor: const Color(0xFF0F1A12),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide:
+                                    const BorderSide(color: Color(0xFF2E4D35)),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide:
+                                    const BorderSide(color: Color(0xFF6B9975)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Warning box
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.red.shade800),
+                      ),
+                      child: Row(
+                        children: const [
+                          Icon(Icons.warning_amber_rounded,
+                              color: Colors.redAccent, size: 24),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Warning: Confirming will reset your Clean Streak to Day 0.',
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _isReasonMatched
+                              ? const Color(0xFFB42318)
+                              : Colors.grey.shade800,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        onPressed: _isReasonMatched ? _completeUnblock : null,
+                        child: const Text(
+                          'Unblock & Reset Streak to Day 0',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

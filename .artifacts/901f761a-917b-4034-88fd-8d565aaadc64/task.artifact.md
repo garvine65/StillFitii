@@ -1,3 +1,5 @@
-- [x] Remove `startNodeServer` task from `mobile/android/app/build.gradle.kts`
-- [x] Remove `preBuild` dependency from `mobile/android/app/build.gradle.kts`
-- [x] Verify Gradle file content
+- [x] Remove blocking task from Gradle configuration (previously done)
+- [/] Fix Gradle cache corruption
+    - [ ] Run `flutter clean` in the mobile directory
+    - [ ] Run `flutter pub get` in the mobile directory
+    - [ ] Verify build starts

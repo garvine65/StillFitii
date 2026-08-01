@@ -1,8 +1,28 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- =============================================
+         LAYER 1 — App Blocking permissions
+         ============================================= -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Required for the VPN service to forward allowed DNS requests upstream. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- PACKAGE_USAGE_STATS: lets Flutter UI list installed apps for the blocker -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- FOREGROUND_SERVICE: required by Layer 2 VPN foreground service -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- BIND_VPN_SERVICE: required to create the VPN tunnel -->
+    <uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
+
     <application
         android:label="stillfiti_mobile"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+
+        <!-- =================== MAIN ACTIVITY =================== -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -12,25 +32,24 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
-            <!-- Specifies an Android theme to apply to this Activity as soon as
-                 the Android process has started. This theme is visible to the user
-                 while the Flutter UI initializes. After that, this theme continues
-                 to determine the Window background behind the Flutter UI. -->
             <meta-data
-              android:name="io.flutter.embedding.android.NormalTheme"
-              android:resource="@style/NormalTheme"
-              />
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- =================== LAYER 1: App Blocking =================== -->
+
+        <!-- Accessibility Service — detects when a blocked app is opened -->
         <service
             android:name=".ShieldAccessibilityService"
             android:label="StillFiti Shield"
@@ -43,12 +62,49 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
-    </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
 
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+        <!-- Full-screen shield shown when a blocked app is opened -->
+        <activity
+            android:name=".FocusShieldActivity"
+            android:exported="false"
+            android:showOnLockScreen="true"
+            android:theme="@style/StillFitiiShieldTheme"
+            android:taskAffinity="com.stillfiti.stillfiti_mobile.shield"
+            android:excludeFromRecents="true" />
+
+        <!-- Restarts protection services after device reboot -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- Also covers OPPO/HTC fast-boot -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- =================== LAYER 2: Website Blocking (VPN) =================== -->
+
+        <!-- Local VPN Service for system-wide DNS-based website blocking -->
+        <service
+            android:name=".StillFitiVpnService"
+            android:label="StillFitii Web Shield"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse"
+            android:exported="true">
+            <!-- Required for special-use foreground services on Android 14+ -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device DNS filtering for user-selected website blocking" />
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+    </application>
+
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

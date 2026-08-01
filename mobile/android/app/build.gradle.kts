@@ -43,3 +43,9 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    // Required for ComponentActivity (OnBackPressedCallback API) in FocusShieldActivity
+    implementation("androidx.activity:activity-ktx:1.8.2")
+    // Kotlin extensions for Android core APIs
+    implementation("androidx.core:core-ktx:1.12.0")
+}

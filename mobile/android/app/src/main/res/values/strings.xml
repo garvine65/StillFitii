@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">StillFiti Shield helps you stay away from gambling apps by providing helpful reminders when they are opened.</string>
+    <string name="app_name">StillFitii</string>
+    <string name="accessibility_service_description">StillFitii Shield monitors which apps you open and immediately blocks any app you have committed to avoid. This is a core part of your addiction recovery — no personal data is read. Only the app name is checked against your personal block list.</string>
+    <string name="shield_notification_title">StillFitii Shield is active</string>
+    <string name="shield_blocked_message">This app is blocked</string>
+    <string name="shield_sub_message">You added this block yourself to protect your recovery.</string>
+    <string name="shield_go_back">← Go Back</string>
+    <string name="days_clean_label">days clean</string>
+    <string name="day_clean_label">day clean</string>
 </resources>

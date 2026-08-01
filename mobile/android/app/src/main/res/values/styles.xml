@@ -15,4 +15,12 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+
+    <!-- Full-screen dark theme for FocusShieldActivity (works with plain Activity, no AppCompat needed) -->
+    <style name="StillFitiiShieldTheme" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">#0F1A12</item>
+        <item name="android:colorBackground">#0F1A12</item>
+        <item name="android:statusBarColor">#0F1A12</item>
+        <item name="android:navigationBarColor">#0F1A12</item>
+    </style>
 </resources>
