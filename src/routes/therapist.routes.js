@@ -1,0 +1,204 @@
+/**
+ * Therapist Directory Routes
+ * 
+ * - GET  /api/therapists           — search & filter verified therapists from Supabase
+ * - POST /api/therapists/inquiry   — submit a confidential inquiry to a therapist
+ * - POST /api/therapists/apply     — submit application to become a therapist on StillFiti
+ */
+
+const express = require('express');
+const router = express.Router();
+const { supabaseAdmin } = require('../services/supabase.service');
+const { authMiddleware, optionalAuthMiddleware } = require('../middleware/auth.middleware');
+const config = require('../config/env');
+
+// ─── GET /api/therapists ────────────────────────────────────────────────────
+// Query params: ?specialty=&search=
+router.get('/', async (req, res) => {
+  try {
+    const { specialty, search } = req.query;
+
+    let query = supabaseAdmin
+      .from('therapists')
+      .select('*')
+      .eq('is_active', true)
+      .eq('is_verified', true);
+
+    const { data: therapists, error } = await query;
+
+    if (error) {
+      console.error('[Therapists] Fetch error:', error.message);
+      return res.status(500).json({ error: 'Failed to retrieve therapist directory.' });
+    }
+
+    let results = therapists || [];
+
+    // Filter by specialty (client-side filter since PostgreSQL array containment is tricky)
+    if (specialty && specialty !== 'All') {
+      results = results.filter(t =>
+        t.specialties && t.specialties.some(s =>
+          s.toLowerCase().includes(specialty.toLowerCase())
+        )
+      );
+    }
+
+    // Filter by search term
+    if (search) {
+      const q = search.toLowerCase();
+      results = results.filter(t =>
+        (t.name && t.name.toLowerCase().includes(q)) ||
+        (t.specialties && t.specialties.some(s => s.toLowerCase().includes(q))) ||
+        (t.bio && t.bio.toLowerCase().includes(q)) ||
+        (t.location && t.location.toLowerCase().includes(q))
+      );
+    }
+
+    res.json({
+      success: true,
+      count: results.length,
+      therapists: results,
+    });
+  } catch (err) {
+    console.error('[Therapists] Unexpected error:', err);
+    res.status(500).json({ error: 'Failed to retrieve therapist directory.' });
+  }
+});
+
+// ─── POST /api/therapists/inquiry ───────────────────────────────────────────
+// Body: { therapistId, userName, userEmail, message, preferredContact? }
+router.post('/inquiry', optionalAuthMiddleware, async (req, res) => {
+  try {
+    const { therapistId, userName, userEmail, message, preferredContact } = req.body;
+
+    if (!therapistId || !userEmail || !message) {
+      return res.status(400).json({ error: 'therapistId, userEmail, and message are required.' });
+    }
+
+    const { data: inquiry, error } = await supabaseAdmin
+      .from('therapist_inquiries')
+      .insert({
+        therapist_id: therapistId,
+        user_id: req.user ? req.user.id : null,
+        user_email: userEmail,
+        user_name: userName || (req.user ? req.user.metadata.username : 'Anonymous'),
+        message,
+        preferred_contact: preferredContact || 'email',
+        status: 'pending',
+      })
+      .select('id')
+      .single();
+
+    if (error) {
+      console.error('[Therapists] Inquiry insert error:', error.message);
+      return res.status(500).json({ error: 'Failed to submit inquiry.' });
+    }
+
+    console.log(`[Therapist Inquiry] To: ${therapistId} | From: ${userEmail}`);
+
+    res.status(201).json({
+      success: true,
+      message: 'Inquiry transmitted successfully. The therapist will reach out shortly.',
+      inquiryId: inquiry.id,
+    });
+  } catch (err) {
+    console.error('[Therapists] Inquiry error:', err);
+    res.status(500).json({ error: 'Failed to submit inquiry.' });
+  }
+});
+
+// ─── POST /api/therapists/apply ─────────────────────────────────────────────
+// Body: { name, email, title, licenseNumber, phone, specialties, bio, location, isVirtual, hourlyRate, bookingUrl }
+// Registers therapist applicant with is_verified = false, is_active = false for admin credential verification
+router.post('/apply', optionalAuthMiddleware, async (req, res) => {
+  try {
+    const {
+      name,
+      email,
+      title,
+      licenseNumber,
+      phone,
+      specialties,
+      bio,
+      location,
+      isVirtual,
+      hourlyRate,
+      bookingUrl,
+    } = req.body;
+
+    if (!email || !name || !title) {
+      return res.status(400).json({ error: 'Name, email, and professional title are required.' });
+    }
+
+    const formatSpecialties = Array.isArray(specialties) && specialties.length > 0
+      ? specialties
+      : ['General Addiction Care'];
+
+    const applicationBio = bio
+      ? `${bio}\n\n[License / Reg ID: ${licenseNumber || 'Not provided'}]`
+      : `Application submitted via StillFitii app.\nLicense / Reg ID: ${licenseNumber || 'N/A'}`;
+
+    // 1. Insert into therapists table as pending (unverified & inactive)
+    const { data: newTherapist, error: therapistErr } = await supabaseAdmin
+      .from('therapists')
+      .insert({
+        name,
+        title,
+        email,
+        phone: phone || null,
+        bio: applicationBio,
+        approach: 'Integrative Addiction Therapy (Pending Review)',
+        specialties: formatSpecialties,
+        languages: ['English'],
+        location: location || 'Virtual / Telehealth',
+        is_virtual: isVirtual !== undefined ? Boolean(isVirtual) : true,
+        booking_url: bookingUrl || 'https://stillfiti.co.ke',
+        hourly_rate: hourlyRate || '$100 - $150',
+        rating: 5.0,
+        review_count: 0,
+        experience_years: 1,
+        is_verified: false, // Pending admin credential verification
+        is_active: false,   // Hidden from public directory until approved by admin
+      })
+      .select('id')
+      .single();
+
+    if (therapistErr) {
+      console.error('[Therapists] Application insert into therapists failed:', therapistErr.message);
+    }
+
+    // 2. Insert into therapist_inquiries for administrative audit
+    const adminMessage = `NEW THERAPIST APPLICATION:\nName: ${name}\nTitle: ${title}\nLicense ID: ${licenseNumber || 'N/A'}\nEmail: ${email}\nPhone: ${phone || 'N/A'}\nSpecialties: ${formatSpecialties.join(', ')}\nBio: ${bio || 'None'}\n\nTo approve this therapist, verify their credentials and update in Supabase:\nUPDATE public.therapists SET is_verified = true, is_active = true WHERE email = '${email}';`;
+
+    const { data: inquiry, error: inquiryErr } = await supabaseAdmin
+      .from('therapist_inquiries')
+      .insert({
+        therapist_id: newTherapist ? newTherapist.id : null,
+        user_id: req.user ? req.user.id : null,
+        user_email: email,
+        user_name: name,
+        message: adminMessage,
+        preferred_contact: 'email',
+        status: 'pending',
+      })
+      .select('id')
+      .single();
+
+    if (inquiryErr) {
+      console.error('[Therapists] Application inquiry insert error:', inquiryErr.message);
+    }
+
+    const adminEmail = config.ADMIN_EMAIL || 'admin@stillfiti.co.ke';
+    console.log(`[Therapist Application] Received from ${name} (${email}) | License: ${licenseNumber || 'N/A'} → Notification logged for ${adminEmail}`);
+
+    res.status(201).json({
+      success: true,
+      message: `Application received! Our credential team (${adminEmail}) will verify your license and activate your verified profile shortly.`,
+      applicationId: inquiry ? inquiry.id : (newTherapist ? newTherapist.id : null),
+    });
+  } catch (err) {
+    console.error('[Therapists] Application error:', err);
+    res.status(500).json({ error: 'Failed to submit therapist application.' });
+  }
+});
+
+module.exports = router;

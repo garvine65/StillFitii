@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "StillFiti Mobile (Flutter)",
+      "cwd": "mobile",
+      "request": "launch",
+      "type": "dart"
+    },
+    {
+      "name": "Sage AI Server (Node)",
+      "request": "launch",
+      "type": "node",
+      "program": "${workspaceFolder}/server.js",
+      "console": "integratedTerminal"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "StillFiti App + Server",
+      "configurations": [
+        "Sage AI Server (Node)",
+        "StillFiti Mobile (Flutter)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

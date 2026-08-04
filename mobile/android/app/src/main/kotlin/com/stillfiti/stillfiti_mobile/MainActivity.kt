@@ -3,6 +3,7 @@ package com.stillfiti.stillfiti_mobile
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.net.VpnService
 import android.provider.Settings
@@ -108,26 +109,56 @@ class MainActivity : FlutterActivity() {
 
     private fun getInstalledUserApps(): List<Map<String, String>> {
         val pm = packageManager
-        val packages = pm.getInstalledApplications(0)
-        val result = mutableListOf<Map<String, String>>()
+        val appMap = mutableMapOf<String, Map<String, String>>()
 
-        for (app in packages) {
-            // Include non-system apps or apps with launcher intent
-            val isSystemApp = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val launchIntent = pm.getLaunchIntentForPackage(app.packageName)
+        // 1. Query launcher intent activities (apps with launcher icons)
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
 
-            if (!isSystemApp || launchIntent != null) {
-                if (app.packageName != packageName) { // Skip StillFitii itself
+        val resolveInfos = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, 0)
+        }
+
+        for (resolveInfo in resolveInfos) {
+            val pkg = resolveInfo.activityInfo.packageName
+            if (pkg != packageName) { // Skip StillFitii itself
+                val name = resolveInfo.loadLabel(pm).toString()
+                appMap[pkg] = mapOf(
+                    "name" to name,
+                    "packageName" to pkg
+                )
+            }
+        }
+
+        // 2. Query all installed applications to capture user-installed apps without launcher icons
+        val allApps = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getInstalledApplications(0)
+        }
+
+        for (app in allApps) {
+            val pkg = app.packageName
+            if (pkg != packageName && !appMap.containsKey(pkg)) {
+                val isSystemApp = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isUpdatedSystemApp = (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+
+                // Include all user-installed applications (downloaded from Play Store or APK)
+                if (!isSystemApp || isUpdatedSystemApp) {
                     val name = pm.getApplicationLabel(app).toString()
-                    result.add(
-                        mapOf(
-                            "name" to name,
-                            "packageName" to app.packageName
-                        )
+                    appMap[pkg] = mapOf(
+                        "name" to name,
+                        "packageName" to pkg
                     )
                 }
             }
         }
-        return result.sortedBy { it["name"]?.lowercase() }
+
+        return appMap.values.sortedBy { (it["name"] ?: "").lowercase() }
     }
 }

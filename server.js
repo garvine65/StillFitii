@@ -1,27 +1,110 @@
 /**
- * StillFiti – Sage AI Coach Backend
- * 
- * Providers (in order of priority):
- *   1. Groq  — fast, llama-based (primary)
- *   2. Google Gemini — reliable fallback
- * 
- * Endpoint: POST /api/chat
- * Body:     { message: string, history?: [{role, content}] }
- * Response: { response: string, provider: string }
+ * StillFiti — Production API Server
+ *
+ * Stack: Express + Supabase (PostgreSQL + Auth)
+ * Hosted: Railway.app → api.stillfiti.co.ke
+ *
+ * Routes:
+ *   /api/health
+ *   /api/auth/*        — Register, Login, Google OAuth, Refresh, PIN
+ *   /api/user/*        — Profile management
+ *   /api/blocklists/*  — App & domain blocklists (delta sync)
+ *   /api/therapists/*  — Therapist directory, inquiry, application
+ *   /api/overrides/*   — 60-min cooloff unblock requests
+ *   /api/telemetry/*   — Recovery events, streaks, moods
+ *   /api/chat          — Sage AI Coach (Groq + Gemini fallback)
  */
 
 require('dotenv').config();
-const express = require('express');
-const cors    = require('cors');
-const Groq    = require('groq-sdk');
 
-const app  = express();
-const PORT = process.env.PORT || 3001;
+const express      = require('express');
+const cors         = require('cors');
+const helmet       = require('helmet');
+const rateLimit    = require('express-rate-limit');
+const Groq         = require('groq-sdk');
 
-app.use(cors());
-app.use(express.json());
+const config       = require('./src/config/env');
+const authRoutes       = require('./src/routes/auth.routes');
+const userRoutes       = require('./src/routes/user.routes');
+const blocklistRoutes  = require('./src/routes/blocklist.routes');
+const therapistRoutes  = require('./src/routes/therapist.routes');
+const overrideRoutes   = require('./src/routes/override.routes');
+const telemetryRoutes  = require('./src/routes/telemetry.routes');
 
-// ─── Sage system prompt ───────────────────────────────────────────────────────
+const app = express();
+
+// ─── Security Middleware ──────────────────────────────────────────────────────
+app.use(helmet());
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow: no origin (mobile apps, curl), localhost (dev), stillfiti.co.ke (prod)
+    const allowed = [
+      undefined,
+      null,
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://10.0.2.2:3001',    // Android emulator → localhost
+      `https://${config.DOMAIN}`,
+      `https://www.${config.DOMAIN}`,
+      `https://api.${config.DOMAIN}`,
+    ];
+    if (!origin || allowed.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error(`CORS: Origin ${origin} not allowed`));
+    }
+  },
+  credentials: true,
+}));
+
+app.use(express.json({ limit: '10kb' })); // Prevent large payload attacks
+app.set('trust proxy', 1); // Trust Railway's proxy for rate limiter IP detection
+
+// ─── Rate Limiters ────────────────────────────────────────────────────────────
+
+// General API: 100 requests per 15 minutes per IP
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again in a few minutes.' },
+});
+
+// AI Chat: 20 requests per 15 minutes per IP (cost protection)
+const aiChatLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Rate limit reached for AI chat. Take a brief break before asking Sage again.' },
+});
+
+// Auth endpoints: 10 requests per 15 minutes per IP (brute force protection)
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many auth attempts. Please wait before trying again.' },
+});
+
+app.use('/api/', generalLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/chat', aiChatLimiter);
+
+// ─── Mount Routes ─────────────────────────────────────────────────────────────
+app.use('/api/auth',        authRoutes);
+app.use('/api/user',        userRoutes);
+app.use('/api/blocklists',  blocklistRoutes);
+app.use('/api/therapists',  therapistRoutes);
+app.use('/api/overrides',   overrideRoutes);
+app.use('/api/telemetry',   telemetryRoutes);
+
+// ─── Sage AI Coach ────────────────────────────────────────────────────────────
+
 const SAGE_SYSTEM_PROMPT = `You are Sage, a warm and empathetic AI recovery coach built into the StillFiti app — a companion for people overcoming gambling addiction.
 
 Your role:
@@ -36,95 +119,68 @@ STOP coaching immediately and respond ONLY with:
 
 Keep every response concise, warm, and actionable. You are not a therapist — always encourage professional help for serious issues.`;
 
-// ─── Utility ─────────────────────────────────────────────────────────────────
 function limitToWords(text, max = 150) {
   const words = (text || '').trim().split(/\s+/);
   if (words.length <= max) return text.trim();
   return words.slice(0, max).join(' ') + '…';
 }
 
-// ─── Groq provider ───────────────────────────────────────────────────────────
 async function askGroq(userMessage, history = []) {
-  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-
+  const groq = new Groq({ apiKey: config.GROQ_API_KEY });
   const messages = [
     { role: 'system', content: SAGE_SYSTEM_PROMPT },
     ...history.map(h => ({ role: h.role, content: h.content })),
-    { role: 'user',   content: userMessage },
+    { role: 'user', content: userMessage },
   ];
-
   const completion = await groq.chat.completions.create({
-    model:       'llama-3.3-70b-versatile',
+    model: 'llama-3.3-70b-versatile',
     messages,
     temperature: 0.6,
-    max_tokens:  250,
+    max_tokens: 250,
   });
-
   return completion.choices[0]?.message?.content?.trim() || '';
 }
 
-// ─── Gemini provider ──────────────────────────────────────────────────────────
 async function askGemini(userMessage, history = []) {
   const { GoogleGenAI } = await import('@google/genai').catch(() => {
     throw new Error('Gemini SDK not installed. Run: npm install @google/genai');
   });
-
-  const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY });
-
-  // Build a single prompt combining history + new message
+  const ai = new GoogleGenAI({ apiKey: config.GOOGLE_API_KEY });
   const historyText = history
     .map(h => `${h.role === 'user' ? 'User' : 'Sage'}: ${h.content}`)
     .join('\n');
-  const fullPrompt = historyText
-    ? `${historyText}\nUser: ${userMessage}`
-    : userMessage;
-
+  const fullPrompt = historyText ? `${historyText}\nUser: ${userMessage}` : userMessage;
   const response = await ai.models.generateContent({
-    model:  'gemini-2.0-flash',
+    model: 'gemini-2.0-flash',
     contents: fullPrompt,
-    config: {
-      systemInstruction: SAGE_SYSTEM_PROMPT,
-      temperature:       0.6,
-      maxOutputTokens:   250,
-    },
+    config: { systemInstruction: SAGE_SYSTEM_PROMPT, temperature: 0.6, maxOutputTokens: 250 },
   });
-
   return response.text?.trim() || '';
 }
 
-// ─── Main AI router ───────────────────────────────────────────────────────────
 async function getAIResponse(userMessage, history = []) {
   const errors = [];
 
-  // 1. Try Groq first (fastest)
-  if (process.env.GROQ_API_KEY) {
+  if (config.GROQ_API_KEY) {
     try {
       const reply = await askGroq(userMessage, history);
-      if (reply) {
-        console.log('[Sage] Responded via Groq');
-        return { text: limitToWords(reply), provider: 'groq' };
-      }
+      if (reply) return { text: limitToWords(reply), provider: 'groq' };
     } catch (err) {
       console.error('[Sage] Groq failed:', err.message);
       errors.push(`Groq: ${err.message}`);
     }
   }
 
-  // 2. Fall back to Gemini
-  if (process.env.GOOGLE_API_KEY) {
+  if (config.GOOGLE_API_KEY) {
     try {
       const reply = await askGemini(userMessage, history);
-      if (reply) {
-        console.log('[Sage] Responded via Gemini');
-        return { text: limitToWords(reply), provider: 'gemini' };
-      }
+      if (reply) return { text: limitToWords(reply), provider: 'gemini' };
     } catch (err) {
       console.error('[Sage] Gemini failed:', err.message);
       errors.push(`Gemini: ${err.message}`);
     }
   }
 
-  // 3. Offline fallback
   console.warn('[Sage] All providers failed:', errors.join(' | '));
   return {
     text: "I'm here with you, but I'm having trouble connecting right now. If this is urgent, please call or text 988 — they're available 24/7.",
@@ -132,18 +188,14 @@ async function getAIResponse(userMessage, history = []) {
   };
 }
 
-// ─── Routes ───────────────────────────────────────────────────────────────────
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, history } = req.body;
-
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Message is required.' });
     }
-
     const { text, provider } = await getAIResponse(message.trim(), history || []);
     res.json({ response: text, provider });
-
   } catch (err) {
     console.error('[/api/chat] Unexpected error:', err);
     res.status(500).json({
@@ -153,17 +205,38 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
-// Health check
+// ─── Health Check ─────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
   res.json({
-    status:  'ok',
-    groq:    !!process.env.GROQ_API_KEY,
-    gemini:  !!process.env.GOOGLE_API_KEY,
+    status: 'ok',
+    version: '2.0.0',
+    env: config.NODE_ENV,
+    domain: config.DOMAIN,
+    services: {
+      groq: !!config.GROQ_API_KEY,
+      gemini: !!config.GOOGLE_API_KEY,
+      supabase: !!(config.SUPABASE_URL && config.SUPABASE_ANON_KEY),
+    },
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`\n🌿 StillFiti Sage server running on port ${PORT}`);
-  console.log(`   Groq   key: ${process.env.GROQ_API_KEY  ? '✅ configured' : '❌ missing'}`);
-  console.log(`   Gemini key: ${process.env.GOOGLE_API_KEY ? '✅ configured' : '❌ missing'}\n`);
+// ─── 404 Handler ──────────────────────────────────────────────────────────────
+app.use((req, res) => {
+  res.status(404).json({ error: `Route ${req.method} ${req.path} not found.` });
+});
+
+// ─── Global Error Handler ─────────────────────────────────────────────────────
+app.use((err, req, res, _next) => {
+  console.error('[Server] Unhandled error:', err.message);
+  res.status(500).json({ error: 'Internal server error.' });
+});
+
+// ─── Start ────────────────────────────────────────────────────────────────────
+app.listen(config.PORT, () => {
+  console.log(`\n🌿 StillFiti API v2.0 running on port ${config.PORT}`);
+  console.log(`   Environment : ${config.NODE_ENV}`);
+  console.log(`   Domain      : ${config.DOMAIN}`);
+  console.log(`   Supabase    : ${config.SUPABASE_URL ? '✅ connected' : '❌ missing keys'}`);
+  console.log(`   Groq        : ${config.GROQ_API_KEY ? '✅ configured' : '❌ missing'}`);
+  console.log(`   Gemini      : ${config.GOOGLE_API_KEY ? '✅ configured' : '❌ missing'}\n`);
 });
