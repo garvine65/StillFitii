@@ -18,4 +18,10 @@ module.exports = {
   // AI Providers
   GROQ_API_KEY: process.env.GROQ_API_KEY || null,
   GOOGLE_API_KEY: process.env.GOOGLE_API_KEY || null,
+
+  // Email Config
+  SMTP_HOST: process.env.SMTP_HOST || 'smtp.zoho.com',
+  SMTP_PORT: process.env.SMTP_PORT || 465,
+  SMTP_USER: process.env.SMTP_USER,
+  SMTP_PASS: process.env.SMTP_PASS,
 };

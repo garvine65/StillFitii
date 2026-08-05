@@ -9,8 +9,18 @@
 const express = require('express');
 const router = express.Router();
 const { supabaseAdmin } = require('../services/supabase.service');
+const { sendEmail } = require('../services/email.service');
 const { authMiddleware, optionalAuthMiddleware } = require('../middleware/auth.middleware');
+const rateLimit = require('express-rate-limit');
 const config = require('../config/env');
+
+const applyRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 3, // Limit each IP to 3 application requests per windowMs
+  message: { error: 'Too many applications from this IP, please try again after an hour' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 // ─── GET /api/therapists ────────────────────────────────────────────────────
 // Query params: ?specialty=&search=
@@ -109,7 +119,7 @@ router.post('/inquiry', optionalAuthMiddleware, async (req, res) => {
 // ─── POST /api/therapists/apply ─────────────────────────────────────────────
 // Body: { name, email, title, licenseNumber, phone, specialties, bio, location, isVirtual, hourlyRate, bookingUrl }
 // Registers therapist applicant with is_verified = false, is_active = false for admin credential verification
-router.post('/apply', optionalAuthMiddleware, async (req, res) => {
+router.post('/apply', applyRateLimiter, optionalAuthMiddleware, async (req, res) => {
   try {
     const {
       name,
@@ -190,6 +200,23 @@ router.post('/apply', optionalAuthMiddleware, async (req, res) => {
     const adminEmail = config.ADMIN_EMAIL || 'admin@stillfiti.co.ke';
     console.log(`[Therapist Application] Received from ${name} (${email}) | License: ${licenseNumber || 'N/A'} → Notification logged for ${adminEmail}`);
 
+    await sendEmail(
+      adminEmail,
+      `New Therapist Application: ${name}`,
+      adminMessage,
+      `<p><strong>NEW THERAPIST APPLICATION</strong></p>
+       <p><strong>Name:</strong> ${name}<br/>
+       <strong>Title:</strong> ${title}<br/>
+       <strong>License ID:</strong> ${licenseNumber || 'N/A'}<br/>
+       <strong>Email:</strong> ${email}<br/>
+       <strong>Phone:</strong> ${phone || 'N/A'}<br/>
+       <strong>Specialties:</strong> ${formatSpecialties.join(', ')}</p>
+       <p><strong>Bio:</strong><br/>${bio || 'None'}</p>
+       <hr/>
+       <p>To approve this therapist, verify their credentials and update in Supabase or use the Admin API:</p>
+       <code>UPDATE public.therapists SET is_verified = true, is_active = true WHERE email = '${email}';</code>`
+    );
+
     res.status(201).json({
       success: true,
       message: `Application received! Our credential team (${adminEmail}) will verify your license and activate your verified profile shortly.`,
@@ -201,4 +228,92 @@ router.post('/apply', optionalAuthMiddleware, async (req, res) => {
   }
 });
 
+// ─── ADMIN: GET /api/therapists/pending ────────────────────────────────────
+// Retrieve unverified therapist applications for admin credential review
+router.get('/pending', authMiddleware, async (req, res) => {
+  try {
+    const { data: pending, error } = await supabaseAdmin
+      .from('therapists')
+      .select('*')
+      .eq('is_verified', false)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('[Therapists Admin] Pending fetch error:', error.message);
+      return res.status(500).json({ error: 'Failed to fetch pending applications.' });
+    }
+
+    res.json({
+      success: true,
+      count: (pending || []).length,
+      pendingTherapists: pending || [],
+    });
+  } catch (err) {
+    console.error('[Therapists Admin] Pending error:', err);
+    res.status(500).json({ error: 'Failed to fetch pending applications.' });
+  }
+});
+
+// ─── ADMIN: POST /api/therapists/verify/:id ─────────────────────────────────
+// Verify credential and activate therapist profile in global directory
+router.post('/verify/:id', authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const { data, error } = await supabaseAdmin
+      .from('therapists')
+      .update({
+        is_verified: true,
+        is_active: true,
+      })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error) {
+      console.error('[Therapists Admin] Verify error:', error.message);
+      return res.status(500).json({ error: 'Failed to verify therapist.' });
+    }
+
+    console.log(`[Therapists Admin] Therapist ${data.name} (${data.email}) verified & activated.`);
+
+    res.json({
+      success: true,
+      message: `Therapist ${data.name} has been verified and activated in the public directory.`,
+      therapist: data,
+    });
+  } catch (err) {
+    console.error('[Therapists Admin] Verify error:', err);
+    res.status(500).json({ error: 'Failed to verify therapist.' });
+  }
+});
+
+// ─── ADMIN: DELETE /api/therapists/reject/:id ───────────────────────────────
+// Reject an unverified therapist application
+router.delete('/reject/:id', authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const { error } = await supabaseAdmin
+      .from('therapists')
+      .delete()
+      .eq('id', id)
+      .eq('is_verified', false);
+
+    if (error) {
+      console.error('[Therapists Admin] Reject error:', error.message);
+      return res.status(500).json({ error: 'Failed to reject application.' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Application rejected and removed.',
+    });
+  } catch (err) {
+    console.error('[Therapists Admin] Reject error:', err);
+    res.status(500).json({ error: 'Failed to reject application.' });
+  }
+});
+
 module.exports = router;
+

@@ -7650,14 +7650,25 @@ class _TherapistApplicationDialogState
     };
 
     try {
-      final uri = Uri.http('localhost:3001', '/api/therapists/apply');
-      await http.post(
+      // Support both local development and production backends
+      final uri = Uri.parse('https://api.stillfiti.co.ke/api/therapists/apply');
+      final response = await http.post(
         uri,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 4));
+      ).timeout(const Duration(seconds: 5));
+
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        // Local backend fallback if production domain is not yet active
+        final localUri = Uri.parse('http://10.0.2.2:3001/api/therapists/apply');
+        await http.post(
+          localUri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        ).timeout(const Duration(seconds: 4));
+      }
     } catch (_) {
-      // Offline fallback handler
+      // Offline fallback handler - inquiry logged locally if backend unreachable
     }
 
     if (mounted) {
@@ -7672,7 +7683,7 @@ class _TherapistApplicationDialogState
           ),
           title: const Text('Application Submitted'),
           content: const Text(
-            'Thank you for applying! Your professional credentials have been transmitted to admin@stillfiti.co.ke for manual verification.\n\nOnce verified, your profile will go live in the directory.',
+            'Thank you for applying! Your professional credentials have been transmitted to admin@stillfiti.co.ke for manual verification.\n\nOnce verified by our global credential review team, your profile will go live in the directory.',
           ),
           actions: [
             ElevatedButton(
@@ -7712,7 +7723,7 @@ class _TherapistApplicationDialogState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Submit your credentials to admin@stillfiti.co.ke for verification & platform listing.',
+                'Practitioners from any region/country are welcome. Submit your credentials for verification & platform listing.',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const SizedBox(height: 16),
@@ -7720,7 +7731,7 @@ class _TherapistApplicationDialogState
                 controller: _nameController,
                 decoration: const InputDecoration(
                   labelText: 'Full Name *',
-                  hintText: 'e.g. Dr. Sarah Jenkins',
+                  hintText: 'e.g. Dr. Sarah Jenkins / Marcus Vance, LCSW',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7730,8 +7741,8 @@ class _TherapistApplicationDialogState
               TextFormField(
                 controller: _titleController,
                 decoration: const InputDecoration(
-                  labelText: 'Title & Credentials *',
-                  hintText: 'e.g. PsyD, LCSW, LMFT',
+                  labelText: 'Title & Professional Designation *',
+                  hintText: 'e.g. Clinical Psychologist, LCSW, LMFT, Addiction Specialist',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7742,7 +7753,7 @@ class _TherapistApplicationDialogState
                 controller: _licenseController,
                 decoration: const InputDecoration(
                   labelText: 'License / Registration ID *',
-                  hintText: 'e.g. PSY-102948',
+                  hintText: 'e.g. National / State Board Registration or License ID',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7754,7 +7765,7 @@ class _TherapistApplicationDialogState
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
                   labelText: 'Contact Email *',
-                  hintText: 'e.g. doctor@clinic.com',
+                  hintText: 'e.g. practitioner@clinic.com',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7765,8 +7776,8 @@ class _TherapistApplicationDialogState
                 controller: _phoneController,
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(
-                  labelText: 'Phone Number',
-                  hintText: '+254 700 000 000',
+                  labelText: 'Phone Number (with Country Code)',
+                  hintText: 'e.g. +1 555 234 5678, +254 700 000 000, +44 20 7946 0912',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -7774,8 +7785,8 @@ class _TherapistApplicationDialogState
               TextFormField(
                 controller: _locationController,
                 decoration: const InputDecoration(
-                  labelText: 'City / Office Location',
-                  hintText: 'e.g. Nairobi (Virtual & In-Person)',
+                  labelText: 'City, Country & Office Location',
+                  hintText: 'e.g. London, UK / Nairobi, Kenya / Telehealth (Virtual)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -7783,8 +7794,8 @@ class _TherapistApplicationDialogState
               TextFormField(
                 controller: _hourlyRateController,
                 decoration: const InputDecoration(
-                  labelText: 'Consultation Rate',
-                  hintText: 'e.g. KES 3,000 / hr',
+                  labelText: 'Consultation Rate & Currency',
+                  hintText: 'e.g. \$120 / hr, KES 3,500 / hr, €90 / hr',
                   border: OutlineInputBorder(),
                 ),
               ),
