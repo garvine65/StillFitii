@@ -30,6 +30,7 @@ const blocklistRoutes  = require('./src/routes/blocklist.routes');
 const therapistRoutes  = require('./src/routes/therapist.routes');
 const overrideRoutes   = require('./src/routes/override.routes');
 const telemetryRoutes  = require('./src/routes/telemetry.routes');
+const { authMiddleware } = require('./src/middleware/auth.middleware');
 
 const app = express();
 
@@ -188,7 +189,7 @@ async function getAIResponse(userMessage, history = []) {
   };
 }
 
-app.post('/api/chat', async (req, res) => {
+app.post('/api/chat', authMiddleware, async (req, res) => {
   try {
     const { message, history } = req.body;
     if (!message || typeof message !== 'string' || !message.trim()) {
@@ -238,5 +239,13 @@ app.listen(config.PORT, () => {
   console.log(`   Domain      : ${config.DOMAIN}`);
   console.log(`   Supabase    : ${config.SUPABASE_URL ? '✅ connected' : '❌ missing keys'}`);
   console.log(`   Groq        : ${config.GROQ_API_KEY ? '✅ configured' : '❌ missing'}`);
-  console.log(`   Gemini      : ${config.GOOGLE_API_KEY ? '✅ configured' : '❌ missing'}\n`);
+  console.log(`   Gemini      : ${config.GOOGLE_API_KEY ? '✅ configured' : '❌ missing'}`);
+  console.log(`   Email (SMTP): ${config.SMTP_USER && config.SMTP_PASS ? '✅ configured' : '⚠️  NOT configured — therapist emails will be skipped'}`);
+  if (!config.SMTP_USER || !config.SMTP_PASS) {
+    console.warn('   ⚠️  Set SMTP_USER and SMTP_PASS in .env to enable email notifications.');
+  }
+  if (!config.ADMIN_EMAIL) {
+    console.warn('   ⚠️  Set ADMIN_EMAIL in .env to receive therapist applications.');
+  }
+  console.log('');
 });

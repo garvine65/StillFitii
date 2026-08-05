@@ -8,13 +8,19 @@
 
 const express = require('express');
 const router = express.Router();
-const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const { supabase, supabaseAdmin } = require('../services/supabase.service');
 const { authMiddleware } = require('../middleware/auth.middleware');
 
-// ─── Helper: Hash PIN (simple SHA-256 for 4-digit PIN) ───────────────────────
-function hashPin(pin) {
-  return crypto.createHash('sha256').update(pin.toString()).digest('hex');
+const PIN_SALT_ROUNDS = 10;
+
+// ─── Helper: Hash PIN with bcrypt ─────────────────────────────────────────────
+async function hashPin(pin) {
+  return bcrypt.hash(pin.toString(), PIN_SALT_ROUNDS);
+}
+
+async function verifyPin(pin, hash) {
+  return bcrypt.compare(pin.toString(), hash);
 }
 
 // ─── POST /api/auth/register ─────────────────────────────────────────────────
@@ -221,7 +227,7 @@ router.post('/pin/set', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'PIN must be exactly 4 digits.' });
     }
 
-    const pinHash = hashPin(pin);
+    const pinHash = await hashPin(pin);
 
     const { error } = await supabaseAdmin
       .from('profiles')
@@ -261,7 +267,7 @@ router.post('/pin/verify', authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'No PIN set for this account.' });
     }
 
-    const isValid = profile.pin_hash === hashPin(pin);
+    const isValid = await verifyPin(pin, profile.pin_hash);
 
     if (!isValid) {
       return res.status(401).json({ error: 'Incorrect PIN.' });

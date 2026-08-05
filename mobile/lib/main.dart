@@ -6,6 +6,95 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+// ─── API Service ─────────────────────────────────────────────────────────────
+// Central service for all backend API calls.
+// Uses FlutterSecureStorage to securely persist the JWT session.
+class ApiService {
+  // Production backend URL — update if your Railway domain changes
+  static const String _baseUrl = 'https://api.stillfiti.co.ke';
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  // ─── Token management ──────────────────────────────────────────────────────
+  static Future<String?> getAccessToken() => _storage.read(key: 'accessToken');
+  static Future<String?> getRefreshToken() => _storage.read(key: 'refreshToken');
+  static Future<String?> getUserEmail() => _storage.read(key: 'userEmail');
+  static Future<String?> getUserName() => _storage.read(key: 'userName');
+
+  static Future<void> _saveSession(Map<String, dynamic> data) async {
+    await _storage.write(key: 'accessToken', value: data['session']?['accessToken'] ?? '');
+    await _storage.write(key: 'refreshToken', value: data['session']?['refreshToken'] ?? '');
+    await _storage.write(key: 'userEmail', value: data['user']?['email'] ?? '');
+    await _storage.write(key: 'userName', value: data['user']?['username'] ?? '');
+  }
+
+  static Future<void> clearSession() async {
+    await _storage.deleteAll();
+  }
+
+  // ─── Auth: Register ────────────────────────────────────────────────────────
+  static Future<Map<String, dynamic>> register(
+      String name, String email, String password) async {
+    final res = await http.post(
+      Uri.parse('$_baseUrl/api/auth/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'username': name, 'email': email, 'password': password}),
+    ).timeout(const Duration(seconds: 15));
+
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw AuthException(body['error'] ?? 'Registration failed.');
+    }
+    await _saveSession(body);
+    return body;
+  }
+
+  // ─── Auth: Login ───────────────────────────────────────────────────────────
+  static Future<Map<String, dynamic>> login(
+      String email, String password) async {
+    final res = await http.post(
+      Uri.parse('$_baseUrl/api/auth/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email, 'password': password}),
+    ).timeout(const Duration(seconds: 15));
+
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw AuthException(body['error'] ?? 'Login failed.');
+    }
+    await _saveSession(body);
+    return body;
+  }
+
+  // ─── Auth: Logout ──────────────────────────────────────────────────────────
+  static Future<void> logout() async {
+    try {
+      final token = await getAccessToken();
+      if (token != null) {
+        await http.post(
+          Uri.parse('$_baseUrl/api/auth/logout'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+        ).timeout(const Duration(seconds: 10));
+      }
+    } catch (_) {} // Ignore logout errors — always clear local session
+    await clearSession();
+  }
+
+  // ─── Authenticated request helper ─────────────────────────────────────────
+  static Future<Map<String, String>> authHeaders() async {
+    final token = await getAccessToken();
+    return {
+      'Content-Type': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+  }
+}
 
 final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.light);
 
@@ -99,54 +188,41 @@ class _AppRootState extends State<AppRoot> {
   }
 
   Future<void> _loadSession() async {
+    final email = await ApiService.getUserEmail();
+    final name = await ApiService.getUserName();
+    // Also preserve cleanDate from SharedPreferences (non-sensitive)
     final prefs = await SharedPreferences.getInstance();
     setState(() {
-      _userEmail = prefs.getString('userEmail');
-      _userName = prefs.getString('userName');
+      _userEmail = email?.isNotEmpty == true ? email : null;
+      _userName = name?.isNotEmpty == true ? name : null;
       final dateStr = prefs.getString('cleanDate');
       if (dateStr != null) {
-        _cleanDate = DateTime.parse(dateStr);
+        try { _cleanDate = DateTime.parse(dateStr); } catch (_) {}
       }
       _isInitialized = true;
     });
   }
 
   Future<void> _signIn(String email, String password) async {
-    // For now, we still use local simple auth or just save the session
-    // In a real app, this would check a database
+    final data = await ApiService.login(email, password);
     final prefs = await SharedPreferences.getInstance();
-    final savedName = prefs.getString('userName_$email');
-    final savedPass = prefs.getString('userPass_$email');
-
-    if (savedName == null || savedPass != password) {
-      throw AuthException('Invalid email or password.');
-    }
-
-    await prefs.setString('userEmail', email);
-    await prefs.setString('userName', savedName);
-
+    final name = data['user']?['username'] as String? ?? email.split('@').first;
     setState(() {
       _userEmail = email;
-      _userName = savedName;
-      final dateStr = prefs.getString('cleanDate_$email');
-      if (dateStr != null) _cleanDate = DateTime.parse(dateStr);
+      _userName = name;
     });
+    final dateStr = prefs.getString('cleanDate_$email');
+    if (dateStr != null) {
+      try { setState(() => _cleanDate = DateTime.parse(dateStr)); } catch (_) {}
+    }
   }
 
   Future<void> _signUp(String name, String email, String password) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.containsKey('userName_$email')) {
-      throw AuthException('That email already has an account.');
-    }
-
-    await prefs.setString('userName_$email', name);
-    await prefs.setString('userPass_$email', password);
-    await prefs.setString('userEmail', email);
-    await prefs.setString('userName', name);
+    await ApiService.register(name, email, password);
     final now = DateTime.now();
+    final prefs = await SharedPreferences.getInstance();
     await prefs.setString('cleanDate_$email', now.toIso8601String());
     await prefs.setString('cleanDate', now.toIso8601String());
-
     setState(() {
       _userEmail = email;
       _userName = name;
@@ -155,9 +231,8 @@ class _AppRootState extends State<AppRoot> {
   }
 
   Future<void> _signOut() async {
+    await ApiService.logout();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('userEmail');
-    await prefs.remove('userName');
     await prefs.remove('cleanDate');
     setState(() {
       _userEmail = null;
@@ -185,7 +260,10 @@ class _AppRootState extends State<AppRoot> {
     }
 
     if (_userEmail == null) {
-      return AuthScreen(onSignIn: _signIn, onSignUp: _signUp);
+      return AuthScreen(
+        onSignIn: _signIn,
+        onSignUp: _signUp,
+      );
     }
 
     return MainShell(
@@ -227,11 +305,14 @@ class AuthException implements Exception {
 }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, required this.onSignIn, required this.onSignUp});
+  const AuthScreen({
+    super.key,
+    required this.onSignIn,
+    required this.onSignUp,
+  });
 
   final Future<void> Function(String email, String password) onSignIn;
-  final Future<void> Function(String name, String email, String password)
-  onSignUp;
+  final Future<void> Function(String name, String email, String password) onSignUp;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -285,6 +366,8 @@ class _AuthScreenState extends State<AuthScreen> {
       }
     } on AuthException catch (error) {
       setState(() => _feedback = error.message);
+    } catch (e) {
+      setState(() => _feedback = 'Network error. Please check your connection.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -413,13 +496,6 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                   ),
                   const SizedBox(height: 20),
-                  if (!_isSignUp) ...[
-                    const Text(
-                      'or',
-                      style: TextStyle(color: Color(0xFFB5A793)),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
                   TextButton(
                     onPressed: () {
                       setState(() {

@@ -22,6 +22,26 @@ const applyRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Sanitize user input before embedding in HTML emails
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+// Admin-only guard middleware
+function adminOnly(req, res, next) {
+  const adminEmail = config.ADMIN_EMAIL || 'admin@stillfiti.co.ke';
+  if (!req.user || req.user.email !== adminEmail) {
+    return res.status(403).json({ error: 'Admin access required.' });
+  }
+  next();
+}
+
 // ─── GET /api/therapists ────────────────────────────────────────────────────
 // Query params: ?specialty=&search=
 router.get('/', async (req, res) => {
@@ -138,6 +158,12 @@ router.post('/apply', applyRateLimiter, optionalAuthMiddleware, async (req, res)
     if (!email || !name || !title) {
       return res.status(400).json({ error: 'Name, email, and professional title are required.' });
     }
+    if (name.length > 100) {
+      return res.status(400).json({ error: 'Name must be 100 characters or fewer.' });
+    }
+    if (bio && bio.length > 2000) {
+      return res.status(400).json({ error: 'Bio must be 2000 characters or fewer.' });
+    }
 
     const formatSpecialties = Array.isArray(specialties) && specialties.length > 0
       ? specialties
@@ -205,16 +231,16 @@ router.post('/apply', applyRateLimiter, optionalAuthMiddleware, async (req, res)
       `New Therapist Application: ${name}`,
       adminMessage,
       `<p><strong>NEW THERAPIST APPLICATION</strong></p>
-       <p><strong>Name:</strong> ${name}<br/>
-       <strong>Title:</strong> ${title}<br/>
-       <strong>License ID:</strong> ${licenseNumber || 'N/A'}<br/>
-       <strong>Email:</strong> ${email}<br/>
-       <strong>Phone:</strong> ${phone || 'N/A'}<br/>
-       <strong>Specialties:</strong> ${formatSpecialties.join(', ')}</p>
-       <p><strong>Bio:</strong><br/>${bio || 'None'}</p>
+       <p><strong>Name:</strong> ${escapeHtml(name)}<br/>
+       <strong>Title:</strong> ${escapeHtml(title)}<br/>
+       <strong>License ID:</strong> ${escapeHtml(licenseNumber) || 'N/A'}<br/>
+       <strong>Email:</strong> ${escapeHtml(email)}<br/>
+       <strong>Phone:</strong> ${escapeHtml(phone) || 'N/A'}<br/>
+       <strong>Specialties:</strong> ${formatSpecialties.map(escapeHtml).join(', ')}</p>
+       <p><strong>Bio:</strong><br/>${escapeHtml(bio) || 'None'}</p>
        <hr/>
        <p>To approve this therapist, verify their credentials and update in Supabase or use the Admin API:</p>
-       <code>UPDATE public.therapists SET is_verified = true, is_active = true WHERE email = '${email}';</code>`
+       <code>UPDATE public.therapists SET is_verified = true, is_active = true WHERE email = '${escapeHtml(email)}';</code>`
     );
 
     res.status(201).json({
@@ -256,7 +282,7 @@ router.get('/pending', authMiddleware, async (req, res) => {
 
 // ─── ADMIN: POST /api/therapists/verify/:id ─────────────────────────────────
 // Verify credential and activate therapist profile in global directory
-router.post('/verify/:id', authMiddleware, async (req, res) => {
+router.post('/verify/:id', authMiddleware, adminOnly, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -290,7 +316,7 @@ router.post('/verify/:id', authMiddleware, async (req, res) => {
 
 // ─── ADMIN: DELETE /api/therapists/reject/:id ───────────────────────────────
 // Reject an unverified therapist application
-router.delete('/reject/:id', authMiddleware, async (req, res) => {
+router.delete('/reject/:id', authMiddleware, adminOnly, async (req, res) => {
   try {
     const { id } = req.params;
 
