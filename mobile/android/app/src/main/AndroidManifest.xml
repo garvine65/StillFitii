@@ -22,7 +22,7 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
-        android:label="stillfiti_mobile"
+        android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 

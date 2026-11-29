@@ -20,15 +20,25 @@ class ApiService {
 
   // ─── Token management ──────────────────────────────────────────────────────
   static Future<String?> getAccessToken() => _storage.read(key: 'accessToken');
-  static Future<String?> getRefreshToken() => _storage.read(key: 'refreshToken');
+  static Future<String?> getRefreshToken() =>
+      _storage.read(key: 'refreshToken');
   static Future<String?> getUserEmail() => _storage.read(key: 'userEmail');
   static Future<String?> getUserName() => _storage.read(key: 'userName');
 
   static Future<void> _saveSession(Map<String, dynamic> data) async {
-    await _storage.write(key: 'accessToken', value: data['session']?['accessToken'] ?? '');
-    await _storage.write(key: 'refreshToken', value: data['session']?['refreshToken'] ?? '');
+    await _storage.write(
+      key: 'accessToken',
+      value: data['session']?['accessToken'] ?? '',
+    );
+    await _storage.write(
+      key: 'refreshToken',
+      value: data['session']?['refreshToken'] ?? '',
+    );
     await _storage.write(key: 'userEmail', value: data['user']?['email'] ?? '');
-    await _storage.write(key: 'userName', value: data['user']?['username'] ?? '');
+    await _storage.write(
+      key: 'userName',
+      value: data['user']?['username'] ?? '',
+    );
   }
 
   static Future<void> clearSession() async {
@@ -37,12 +47,21 @@ class ApiService {
 
   // ─── Auth: Register ────────────────────────────────────────────────────────
   static Future<Map<String, dynamic>> register(
-      String name, String email, String password) async {
-    final res = await http.post(
-      Uri.parse('$_baseUrl/api/auth/register'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'username': name, 'email': email, 'password': password}),
-    ).timeout(const Duration(seconds: 15));
+    String name,
+    String email,
+    String password,
+  ) async {
+    final res = await http
+        .post(
+          Uri.parse('$_baseUrl/api/auth/register'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'username': name,
+            'email': email,
+            'password': password,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
 
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200 && res.statusCode != 201) {
@@ -54,12 +73,16 @@ class ApiService {
 
   // ─── Auth: Login ───────────────────────────────────────────────────────────
   static Future<Map<String, dynamic>> login(
-      String email, String password) async {
-    final res = await http.post(
-      Uri.parse('$_baseUrl/api/auth/login'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
-    ).timeout(const Duration(seconds: 15));
+    String email,
+    String password,
+  ) async {
+    final res = await http
+        .post(
+          Uri.parse('$_baseUrl/api/auth/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'email': email, 'password': password}),
+        )
+        .timeout(const Duration(seconds: 15));
 
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
@@ -74,13 +97,15 @@ class ApiService {
     try {
       final token = await getAccessToken();
       if (token != null) {
-        await http.post(
-          Uri.parse('$_baseUrl/api/auth/logout'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        ).timeout(const Duration(seconds: 10));
+        await http
+            .post(
+              Uri.parse('$_baseUrl/api/auth/logout'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 10));
       }
     } catch (_) {} // Ignore logout errors — always clear local session
     await clearSession();
@@ -93,6 +118,237 @@ class ApiService {
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
     };
+  }
+
+  // ─── Blocklists Delta Sync ───────────────────────────────────────────────
+  static Future<Map<String, dynamic>> fetchDeltaBlocklists() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastSync = prefs.getString('last_blocklist_sync');
+    final headers = await authHeaders();
+
+    List<String> newDomains = [];
+    List<String> newApps = [];
+    String? latestTimestamp;
+
+    try {
+      var domainUri = Uri.parse('$_baseUrl/api/blocklists/domains');
+      if (lastSync != null && lastSync.isNotEmpty) {
+        domainUri = domainUri.replace(queryParameters: {'since': lastSync});
+      }
+      final domainRes = await http
+          .get(domainUri, headers: headers)
+          .timeout(const Duration(seconds: 10));
+      if (domainRes.statusCode == 200) {
+        final data = jsonDecode(domainRes.body) as Map<String, dynamic>;
+        latestTimestamp = data['syncTimestamp'] as String?;
+        final list = (data['domains'] as List?) ?? [];
+        for (final item in list) {
+          final d = item['domain'] as String?;
+          if (d != null && d.isNotEmpty) newDomains.add(d.toLowerCase());
+        }
+      }
+    } catch (_) {}
+
+    try {
+      var appUri = Uri.parse('$_baseUrl/api/blocklists/apps');
+      if (lastSync != null && lastSync.isNotEmpty) {
+        appUri = appUri.replace(queryParameters: {'since': lastSync});
+      }
+      final appRes = await http
+          .get(appUri, headers: headers)
+          .timeout(const Duration(seconds: 10));
+      if (appRes.statusCode == 200) {
+        final data = jsonDecode(appRes.body) as Map<String, dynamic>;
+        if (latestTimestamp == null || data['syncTimestamp'] != null) {
+          latestTimestamp = data['syncTimestamp'] as String? ?? latestTimestamp;
+        }
+        final list = (data['apps'] as List?) ?? [];
+        for (final item in list) {
+          final p = item['package_name'] as String?;
+          if (p != null && p.isNotEmpty) newApps.add(p);
+        }
+      }
+    } catch (_) {}
+
+    if (newDomains.isNotEmpty) {
+      final currentDomains = prefs.getStringList('blockedDomains') ?? [];
+      final mergedDomains = {...currentDomains, ...newDomains}.toList();
+      await prefs.setStringList('blockedDomains', mergedDomains);
+    }
+
+    if (newApps.isNotEmpty) {
+      final currentApps = prefs.getStringList('blockedApps') ?? [];
+      final mergedApps = {...currentApps, ...newApps}.toList();
+      await prefs.setStringList('blockedApps', mergedApps);
+    }
+
+    if (latestTimestamp != null) {
+      await prefs.setString('last_blocklist_sync', latestTimestamp);
+    }
+
+    return {
+      'newDomainsCount': newDomains.length,
+      'newAppsCount': newApps.length,
+      'syncTimestamp': latestTimestamp,
+    };
+  }
+
+  // ─── Overrides & Cooloff ──────────────────────────────────────────────────
+  static Future<Map<String, dynamic>> requestOverride({
+    required String targetType,
+    required String targetValue,
+  }) async {
+    try {
+      final headers = await authHeaders();
+      final res = await http
+          .post(
+            Uri.parse('$_baseUrl/api/overrides/request'),
+            headers: headers,
+            body: jsonEncode({
+              'targetType': targetType,
+              'targetValue': targetValue,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return {'success': false};
+  }
+
+  static Future<void> cancelOverride(String overrideId) async {
+    try {
+      final headers = await authHeaders();
+      await http
+          .post(
+            Uri.parse('$_baseUrl/api/overrides/cancel'),
+            headers: headers,
+            body: jsonEncode({'overrideId': overrideId}),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  // ─── Telemetry ────────────────────────────────────────────────────────────
+  static Future<void> logStreakReset({
+    String? reason,
+    int? daysHeld,
+    int? cooloffSeconds,
+  }) async {
+    try {
+      final headers = await authHeaders();
+      await http
+          .post(
+            Uri.parse('$_baseUrl/api/telemetry/streak-reset'),
+            headers: headers,
+            body: jsonEncode({
+              'reason': reason ?? 'User unblocked a protected item',
+              'daysHeld': daysHeld ?? 0,
+              'cooloffSeconds': cooloffSeconds ?? 3600,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {}
+  }
+
+  static Future<void> logMood(String emoji, [String? note]) async {
+    try {
+      final headers = await authHeaders();
+      await http
+          .post(
+            Uri.parse('$_baseUrl/api/telemetry/mood'),
+            headers: headers,
+            body: jsonEncode({'emoji': emoji, 'note': note}),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+  }
+
+  // ─── Sage AI Coach Chat ───────────────────────────────────────────────────
+  static Future<String> sendChatMessage({
+    required String message,
+    required List<Map<String, String>> history,
+  }) async {
+    final headers = await authHeaders();
+    final res = await http
+        .post(
+          Uri.parse('$_baseUrl/api/chat'),
+          headers: headers,
+          body: jsonEncode({'message': message, 'history': history}),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    if (res.statusCode >= 400) {
+      throw Exception('Coach service returned ${res.statusCode}');
+    }
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['response'] as String?) ?? 'I am here with you.';
+  }
+
+  // ─── Therapists Directory ─────────────────────────────────────────────────
+  static Future<List<dynamic>> fetchTherapists({
+    String? specialty,
+    String? search,
+  }) async {
+    final params = <String, String>{};
+    if (specialty != null && specialty != 'All') {
+      params['specialty'] = specialty;
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      params['search'] = search.trim();
+    }
+
+    var uri = Uri.parse('$_baseUrl/api/therapists');
+    if (params.isNotEmpty) uri = uri.replace(queryParameters: params);
+
+    final res = await http.get(uri).timeout(const Duration(seconds: 8));
+    if (res.statusCode == 200) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      return (data['therapists'] as List?) ?? [];
+    }
+    return [];
+  }
+
+  static Future<bool> sendTherapistInquiry({
+    required String therapistId,
+    required String userName,
+    required String userEmail,
+    required String message,
+  }) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$_baseUrl/api/therapists/inquiry'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'therapistId': therapistId,
+              'userName': userName,
+              'userEmail': userEmail,
+              'message': message,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> applyAsTherapist(Map<String, dynamic> payload) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$_baseUrl/api/therapists/apply'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10));
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
   }
 }
 
@@ -197,7 +453,9 @@ class _AppRootState extends State<AppRoot> {
       _userName = name?.isNotEmpty == true ? name : null;
       final dateStr = prefs.getString('cleanDate');
       if (dateStr != null) {
-        try { _cleanDate = DateTime.parse(dateStr); } catch (_) {}
+        try {
+          _cleanDate = DateTime.parse(dateStr);
+        } catch (_) {}
       }
       _isInitialized = true;
     });
@@ -213,7 +471,9 @@ class _AppRootState extends State<AppRoot> {
     });
     final dateStr = prefs.getString('cleanDate_$email');
     if (dateStr != null) {
-      try { setState(() => _cleanDate = DateTime.parse(dateStr)); } catch (_) {}
+      try {
+        setState(() => _cleanDate = DateTime.parse(dateStr));
+      } catch (_) {}
     }
   }
 
@@ -260,10 +520,7 @@ class _AppRootState extends State<AppRoot> {
     }
 
     if (_userEmail == null) {
-      return AuthScreen(
-        onSignIn: _signIn,
-        onSignUp: _signUp,
-      );
+      return AuthScreen(onSignIn: _signIn, onSignUp: _signUp);
     }
 
     return MainShell(
@@ -305,14 +562,11 @@ class AuthException implements Exception {
 }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({
-    super.key,
-    required this.onSignIn,
-    required this.onSignUp,
-  });
+  const AuthScreen({super.key, required this.onSignIn, required this.onSignUp});
 
   final Future<void> Function(String email, String password) onSignIn;
-  final Future<void> Function(String name, String email, String password) onSignUp;
+  final Future<void> Function(String name, String email, String password)
+  onSignUp;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -367,7 +621,9 @@ class _AuthScreenState extends State<AuthScreen> {
     } on AuthException catch (error) {
       setState(() => _feedback = error.message);
     } catch (e) {
-      setState(() => _feedback = 'Network error. Please check your connection.');
+      setState(
+        () => _feedback = 'Network error. Please check your connection.',
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -671,6 +927,11 @@ class _HomeScreenState extends State<HomeScreen> {
     _dailyQuote = (_quotes..shuffle()).first;
   }
 
+  void _selectMood(String emoji) {
+    setState(() => _selectedMood = emoji);
+    ApiService.logMood(emoji);
+  }
+
   Future<void> _resetStreak() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -840,32 +1101,32 @@ class _HomeScreenState extends State<HomeScreen> {
               _EmojiButton(
                 emoji: '😔',
                 isSelected: _selectedMood == '😔',
-                onTap: () => setState(() => _selectedMood = '😔'),
+                onTap: () => _selectMood('😔'),
               ),
               _EmojiButton(
                 emoji: '😐',
                 isSelected: _selectedMood == '😐',
-                onTap: () => setState(() => _selectedMood = '😐'),
+                onTap: () => _selectMood('😐'),
               ),
               _EmojiButton(
                 emoji: '😊',
                 isSelected: _selectedMood == '😊',
-                onTap: () => setState(() => _selectedMood = '😊'),
+                onTap: () => _selectMood('😊'),
               ),
               _EmojiButton(
                 emoji: '😁',
                 isSelected: _selectedMood == '😁',
-                onTap: () => setState(() => _selectedMood = '😁'),
+                onTap: () => _selectMood('😁'),
               ),
               _EmojiButton(
                 emoji: '🤩',
                 isSelected: _selectedMood == '🤩',
-                onTap: () => setState(() => _selectedMood = '🤩'),
+                onTap: () => _selectMood('🤩'),
               ),
               _EmojiButton(
                 emoji: '😤',
                 isSelected: _selectedMood == '😤',
-                onTap: () => setState(() => _selectedMood = '😤'),
+                onTap: () => _selectMood('😤'),
               ),
             ],
           ),
@@ -1045,7 +1306,6 @@ class _HomeModuleTile extends StatelessWidget {
   }
 }
 
-
 class _EmojiButton extends StatelessWidget {
   const _EmojiButton({
     required this.emoji,
@@ -1154,7 +1414,9 @@ class ShieldScreen extends StatelessWidget {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (context) => const AppBlockerScreen()),
+                MaterialPageRoute(
+                  builder: (context) => const AppBlockerScreen(),
+                ),
               );
             },
           ),
@@ -1837,6 +2099,16 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
       _blockedDomains = domains;
       _isVpnActive = vpnRunning;
     });
+
+    // Delta sync blocklists from Supabase backend in background
+    ApiService.fetchDeltaBlocklists().then((_) async {
+      final p = await SharedPreferences.getInstance();
+      if (mounted) {
+        setState(() {
+          _blockedDomains = p.getStringList('blockedDomains') ?? [];
+        });
+      }
+    });
   }
 
   Future<void> _toggleVpn(bool enable) async {
@@ -1850,9 +2122,9 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('VPN Error: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('VPN Error: $e')));
     }
   }
 
@@ -1918,7 +2190,10 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
                     onUnblockSuccess: () async {
                       setState(() => _blockedDomains.remove(domain));
                       final prefs = await SharedPreferences.getInstance();
-                      await prefs.setStringList('blockedDomains', _blockedDomains);
+                      await prefs.setStringList(
+                        'blockedDomains',
+                        _blockedDomains,
+                      );
                     },
                   ),
                 ),
@@ -1990,7 +2265,10 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
                           _isVpnActive
                               ? 'Blocking ${_blockedDomains.length} domains system-wide'
                               : 'Tap switch to enable filtering',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
                         ),
                       ],
                     ),
@@ -2178,6 +2456,16 @@ class _AppBlockerScreenState extends State<AppBlockerScreen>
       _isAccessibilityEnabled = accessibilityOn;
       _isLoading = false;
     });
+
+    // Delta sync app blocklists from Supabase backend in background
+    ApiService.fetchDeltaBlocklists().then((_) async {
+      final p = await SharedPreferences.getInstance();
+      if (mounted) {
+        setState(() {
+          _blockedApps = p.getStringList('blockedApps') ?? [];
+        });
+      }
+    });
   }
 
   Future<void> _toggleAppBlock(String packageName, String appName) async {
@@ -2269,8 +2557,11 @@ class _AppBlockerScreenState extends State<AppBlockerScreen>
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: Colors.amber.shade800, size: 28),
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: Colors.amber.shade800,
+                      size: 28,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -2296,7 +2587,9 @@ class _AppBlockerScreenState extends State<AppBlockerScreen>
                         foregroundColor: Colors.white,
                       ),
                       onPressed: () async {
-                        await _channel.invokeMethod('openAccessibilitySettings');
+                        await _channel.invokeMethod(
+                          'openAccessibilitySettings',
+                        );
                       },
                       child: const Text('Enable'),
                     ),
@@ -2333,57 +2626,59 @@ class _AppBlockerScreenState extends State<AppBlockerScreen>
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : filteredApps.isEmpty
-                      ? const Center(child: Text('No apps found'))
-                      : ListView.builder(
-                          itemCount: filteredApps.length,
-                          itemBuilder: (context, index) {
-                            final app = filteredApps[index];
-                            final pkg = app['packageName'] ?? '';
-                            final name = app['name'] ?? '';
-                            final isBlocked = _blockedApps.contains(pkg);
+                  ? const Center(child: Text('No apps found'))
+                  : ListView.builder(
+                      itemCount: filteredApps.length,
+                      itemBuilder: (context, index) {
+                        final app = filteredApps[index];
+                        final pkg = app['packageName'] ?? '';
+                        final name = app['name'] ?? '';
+                        final isBlocked = _blockedApps.contains(pkg);
 
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              decoration: BoxDecoration(
-                                color: isBlocked
-                                    ? Colors.red.withValues(alpha: 0.08)
-                                    : Theme.of(context).colorScheme.surface,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: isBlocked
-                                      ? Colors.red.withValues(alpha: 0.3)
-                                      : const Color(0xFFE6E0D8),
-                                ),
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: isBlocked
+                                ? Colors.red.withValues(alpha: 0.08)
+                                : Theme.of(context).colorScheme.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: isBlocked
+                                  ? Colors.red.withValues(alpha: 0.3)
+                                  : const Color(0xFFE6E0D8),
+                            ),
+                          ),
+                          child: ListTile(
+                            leading: Icon(
+                              isBlocked ? Icons.lock : Icons.android,
+                              color: isBlocked
+                                  ? const Color(0xFFB42318)
+                                  : const Color(0xFF4E6752),
+                            ),
+                            title: Text(
+                              name,
+                              style: TextStyle(
+                                fontWeight: isBlocked
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
                               ),
-                              child: ListTile(
-                                leading: Icon(
-                                  isBlocked ? Icons.lock : Icons.android,
-                                  color: isBlocked
-                                      ? const Color(0xFFB42318)
-                                      : const Color(0xFF4E6752),
-                                ),
-                                title: Text(
-                                  name,
-                                  style: TextStyle(
-                                    fontWeight: isBlocked
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  pkg,
-                                  style: const TextStyle(
-                                      fontSize: 11, color: Colors.grey),
-                                ),
-                                trailing: Switch(
-                                  value: isBlocked,
-                                  activeThumbColor: const Color(0xFFB42318),
-                                  onChanged: (_) => _toggleAppBlock(pkg, name),
-                                ),
+                            ),
+                            subtitle: Text(
+                              pkg,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey,
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                            trailing: Switch(
+                              value: isBlocked,
+                              activeThumbColor: const Color(0xFFB42318),
+                              onChanged: (_) => _toggleAppBlock(pkg, name),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
@@ -3721,10 +4016,6 @@ class _CoachScreenState extends State<CoachScreen> {
   final List<ChatMessage> _messages = [];
   bool _isSending = false;
 
-  // The base URL switches between USB debugging (127.0.0.1 with ADB reverse),
-  // Android emulator (10.0.2.2), or local Wi-Fi IP (192.168.1.101).
-  static const _baseUrl = 'http://127.0.0.1:3001';
-
   static const _quickStarts = [
     'I have an urge right now',
     'I relapsed yesterday',
@@ -3759,7 +4050,10 @@ class _CoachScreenState extends State<CoachScreen> {
     final history = _messages
         .take(_messages.length) // all so far
         .map(
-          (m) => {'role': m.isUser ? 'user' : 'assistant', 'content': m.text},
+          (m) => <String, String>{
+            'role': m.isUser ? 'user' : 'assistant',
+            'content': m.text,
+          },
         )
         .toList();
     if (history.length > 20) history.removeRange(0, history.length - 20);
@@ -3772,21 +4066,12 @@ class _CoachScreenState extends State<CoachScreen> {
     _scrollToBottom();
 
     try {
-      final response = await http
-          .post(
-            Uri.parse('$_baseUrl/api/chat'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'message': text, 'history': history}),
-          )
-          .timeout(const Duration(seconds: 30));
-
-      if (response.statusCode >= 400) {
-        throw Exception('Coach service returned ${response.statusCode}.');
-      }
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final reply = await ApiService.sendChatMessage(
+        message: text,
+        history: history,
+      );
       setState(() {
-        _messages.add(ChatMessage(data['response'] as String, false));
+        _messages.add(ChatMessage(reply, false));
       });
     } catch (e) {
       setState(() {
@@ -6209,6 +6494,7 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
   int _remainingSeconds = _totalSeconds;
   Timer? _timer;
   bool _timerFinished = false;
+  String? _overrideId;
 
   final TextEditingController _reasonController = TextEditingController();
   final String _targetReason =
@@ -6220,6 +6506,14 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _startTimer();
+    ApiService.requestOverride(
+      targetType: widget.type,
+      targetValue: widget.item,
+    ).then((res) {
+      if (res['overrideId'] != null) {
+        _overrideId = res['overrideId'].toString();
+      }
+    });
   }
 
   @override
@@ -6276,15 +6570,21 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
     // 1. Streak Reset — Clean date resets to today (Day 0)
     await prefs.setString('cleanDate', DateTime.now().toIso8601String());
 
-    // 2. Execute caller unblock logic
+    // 2. Log telemetry streak reset and unblock to backend
+    ApiService.logStreakReset(
+      reason:
+          'User completed unblock cooloff for ${widget.type}: ${widget.item}',
+      daysHeld: 0,
+      cooloffSeconds: _totalSeconds,
+    );
+
+    // 3. Execute caller unblock logic
     await widget.onUnblockSuccess();
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text(
-          'Block removed. Clean streak has been reset to Day 0.',
-        ),
+        content: Text('Block removed. Clean streak has been reset to Day 0.'),
         backgroundColor: Color(0xFFB42318),
       ),
     );
@@ -6313,6 +6613,9 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
                 ),
                 TextButton(
                   onPressed: () {
+                    if (_overrideId != null) {
+                      ApiService.cancelOverride(_overrideId!);
+                    }
                     Navigator.pop(ctx);
                     Navigator.pop(context);
                   },
@@ -6419,8 +6722,11 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
                       ),
                       child: Row(
                         children: const [
-                          Icon(Icons.info_outline,
-                              color: Color(0xFF6B9975), size: 22),
+                          Icon(
+                            Icons.info_outline,
+                            color: Color(0xFF6B9975),
+                            size: 22,
+                          ),
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(
@@ -6449,8 +6755,11 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
                         children: [
                           const Row(
                             children: [
-                              Icon(Icons.edit_note,
-                                  color: Color(0xFF6B9975), size: 24),
+                              Icon(
+                                Icons.edit_note,
+                                color: Color(0xFF6B9975),
+                                size: 24,
+                              ),
                               SizedBox(width: 10),
                               Text(
                                 'Re-commitment Ceremony',
@@ -6493,25 +6802,27 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
                             maxLines: 2,
                             onChanged: (text) {
                               setState(() {
-                                _isReasonMatched =
-                                    text.trim() == _targetReason;
+                                _isReasonMatched = text.trim() == _targetReason;
                               });
                             },
                             decoration: InputDecoration(
                               hintText: 'Type commitment phrase here...',
-                              hintStyle:
-                                  const TextStyle(color: Color(0xFF5E7A67)),
+                              hintStyle: const TextStyle(
+                                color: Color(0xFF5E7A67),
+                              ),
                               filled: true,
                               fillColor: const Color(0xFF0F1A12),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    const BorderSide(color: Color(0xFF2E4D35)),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFF2E4D35),
+                                ),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    const BorderSide(color: Color(0xFF6B9975)),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFF6B9975),
+                                ),
                               ),
                             ),
                           ),
@@ -6530,8 +6841,11 @@ class _UnblockCooloffScreenState extends State<UnblockCooloffScreen>
                       ),
                       child: Row(
                         children: const [
-                          Icon(Icons.warning_amber_rounded,
-                              color: Colors.redAccent, size: 24),
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            color: Colors.redAccent,
+                            size: 24,
+                          ),
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(
@@ -6696,8 +7010,10 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
       phone: '+1 (555) 234-5678',
       email: 'dr.jenkins@mindfulrecovery.com',
       bookingUrl: 'https://calendly.com',
-      bio: 'Specializing in behavioral addictions, urge surfing, and CBT reframing for gambling and compulsion recovery.',
-      approach: 'Cognitive Behavioral Therapy (CBT), Mindfulness-Based Relapse Prevention',
+      bio:
+          'Specializing in behavioral addictions, urge surfing, and CBT reframing for gambling and compulsion recovery.',
+      approach:
+          'Cognitive Behavioral Therapy (CBT), Mindfulness-Based Relapse Prevention',
       acceptsInsurance: true,
       hourlyRate: '\$150 - \$200',
     ),
@@ -6709,15 +7025,21 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
       reviewCount: 36,
       isVerified: true,
       experienceYears: 9,
-      specialties: ['Substance Use', 'Alcohol Dependency', 'Relapse Prevention'],
+      specialties: [
+        'Substance Use',
+        'Alcohol Dependency',
+        'Relapse Prevention',
+      ],
       languages: ['English'],
       location: 'Chicago, IL (Virtual Only)',
       isVirtualAvailable: true,
       phone: '+1 (555) 876-5432',
       email: 'marcus@vancerecovery.org',
       bookingUrl: 'https://calendly.com',
-      bio: 'Dedicated to helping individuals break free from alcohol and substance dependency with empathetic, evidence-based care.',
-      approach: 'Motivational Interviewing, Acceptance & Commitment Therapy (ACT)',
+      bio:
+          'Dedicated to helping individuals break free from alcohol and substance dependency with empathetic, evidence-based care.',
+      approach:
+          'Motivational Interviewing, Acceptance & Commitment Therapy (ACT)',
       acceptsInsurance: true,
       hourlyRate: '\$120 - \$160',
     ),
@@ -6729,15 +7051,21 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
       reviewCount: 29,
       isVerified: true,
       experienceYears: 15,
-      specialties: ['Sex & Porn Addiction', 'Gaming Addiction', 'Family Support'],
+      specialties: [
+        'Sex & Porn Addiction',
+        'Gaming Addiction',
+        'Family Support',
+      ],
       languages: ['English', 'Russian'],
       location: 'Los Angeles, CA (Virtual & In-Person)',
       isVirtualAvailable: true,
       phone: '+1 (555) 345-6789',
       email: 'elena@rostovacounseling.com',
       bookingUrl: 'https://calendly.com',
-      bio: 'Helping individuals and couples navigate screen, gaming, and intimate behavioral dependencies with compassionate guidance.',
-      approach: 'Systemic Family Therapy, Psychodynamic & Behavioral Integration',
+      bio:
+          'Helping individuals and couples navigate screen, gaming, and intimate behavioral dependencies with compassionate guidance.',
+      approach:
+          'Systemic Family Therapy, Psychodynamic & Behavioral Integration',
       acceptsInsurance: false,
       hourlyRate: '\$180 - \$220',
     ),
@@ -6758,21 +7086,15 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
   Future<void> _fetchTherapists() async {
     setState(() => _isLoading = true);
     try {
-      final queryParams = <String, String>{};
-      if (_selectedFilter != 'All') queryParams['specialty'] = _selectedFilter;
-      if (_searchController.text.trim().isNotEmpty) {
-        queryParams['search'] = _searchController.text.trim();
-      }
+      final listRaw = await ApiService.fetchTherapists(
+        specialty: _selectedFilter,
+        search: _searchController.text,
+      );
 
-      final uri = Uri.http('localhost:3001', '/api/therapists', queryParams);
-      final response = await http.get(uri).timeout(const Duration(seconds: 3));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final list = (data['therapists'] as List?)
-                ?.map((e) => TherapistModel.fromJson(e))
-                .toList() ??
-            [];
+      if (listRaw.isNotEmpty) {
+        final list = listRaw
+            .map((e) => TherapistModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
         setState(() {
           _therapists = list;
           _isLoading = false;
@@ -6791,14 +7113,17 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
     final query = _searchController.text.trim().toLowerCase();
     setState(() {
       _therapists = _defaultTherapists.where((t) {
-        final matchesFilter = _selectedFilter == 'All' ||
+        final matchesFilter =
+            _selectedFilter == 'All' ||
             (_selectedFilter == 'Virtual Only'
                 ? t.isVirtualAvailable
-                : t.specialties.any((s) => s
-                    .toLowerCase()
-                    .contains(_selectedFilter.toLowerCase())));
+                : t.specialties.any(
+                    (s) =>
+                        s.toLowerCase().contains(_selectedFilter.toLowerCase()),
+                  ));
 
-        final matchesSearch = query.isEmpty ||
+        final matchesSearch =
+            query.isEmpty ||
             t.name.toLowerCase().contains(query) ||
             t.specialties.any((s) => s.toLowerCase().contains(query)) ||
             t.bio.toLowerCase().contains(query) ||
@@ -6852,7 +7177,10 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
         actions: [
           TextButton.icon(
             icon: const Icon(Icons.add_moderator_outlined, size: 18),
-            label: const Text('Apply', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text(
+              'Apply',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             style: TextButton.styleFrom(
               foregroundColor: const Color(0xFF5E7A67),
             ),
@@ -6874,10 +7202,7 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [
-                    const Color(0xFF5E7A67),
-                    const Color(0xFF4A6352),
-                  ],
+                  colors: [const Color(0xFF5E7A67), const Color(0xFF4A6352)],
                 ),
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
@@ -6890,7 +7215,11 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.verified_user, color: Colors.white, size: 26),
+                  const Icon(
+                    Icons.verified_user,
+                    color: Colors.white,
+                    size: 26,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -6916,7 +7245,10 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF5E7A67),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       shape: RoundedRectangleBorder(
@@ -6925,7 +7257,10 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
                     ),
                     child: const Text(
                       'Apply Now',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 ],
@@ -7044,8 +7379,9 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
                         color: isSelected
                             ? Colors.white
                             : (isDark ? Colors.white70 : Colors.black87),
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
                       ),
                       onSelected: (selected) {
                         if (selected) {
@@ -7064,34 +7400,34 @@ class _TherapistsScreenState extends State<TherapistsScreen> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _therapists.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: const [
-                              Icon(
-                                Icons.search_off_rounded,
-                                size: 48,
-                                color: Colors.grey,
-                              ),
-                              SizedBox(height: 12),
-                              Text(
-                                'No verified therapists found matching criteria.',
-                                style: TextStyle(color: Colors.grey),
-                              ),
-                            ],
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: const [
+                          Icon(
+                            Icons.search_off_rounded,
+                            size: 48,
+                            color: Colors.grey,
                           ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: _therapists.length,
-                          itemBuilder: (context, index) {
-                            final therapist = _therapists[index];
-                            return TherapistCard(
-                              therapist: therapist,
-                              onTap: () => _openDetailSheet(therapist),
-                            );
-                          },
-                        ),
+                          SizedBox(height: 12),
+                          Text(
+                            'No verified therapists found matching criteria.',
+                            style: TextStyle(color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _therapists.length,
+                      itemBuilder: (context, index) {
+                        final therapist = _therapists[index];
+                        return TherapistCard(
+                          therapist: therapist,
+                          onTap: () => _openDetailSheet(therapist),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
@@ -7137,7 +7473,9 @@ class TherapistCard extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 28,
-                    backgroundColor: const Color(0xFF5E7A67).withValues(alpha: 0.2),
+                    backgroundColor: const Color(
+                      0xFF5E7A67,
+                    ).withValues(alpha: 0.2),
                     child: Text(
                       therapist.name
                           .replaceAll(RegExp(r'^(Dr\.|Mr\.|Ms\.)\s*'), '')
@@ -7248,7 +7586,10 @@ class TherapistCard extends StatelessWidget {
               ),
 
               const SizedBox(height: 12),
-              Divider(height: 1, color: isDark ? Colors.grey.shade800 : Colors.grey.shade200),
+              Divider(
+                height: 1,
+                color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
+              ),
               const SizedBox(height: 10),
 
               // Location & Contact Buttons
@@ -7257,12 +7598,18 @@ class TherapistCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.location_on_outlined,
-                          size: 14, color: Colors.grey),
+                      const Icon(
+                        Icons.location_on_outlined,
+                        size: 14,
+                        color: Colors.grey,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         therapist.location.split('(').first.trim(),
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
                       ),
                     ],
                   ),
@@ -7350,7 +7697,9 @@ class TherapistDetailSheet extends StatelessWidget {
               children: [
                 CircleAvatar(
                   radius: 32,
-                  backgroundColor: const Color(0xFF5E7A67).withValues(alpha: 0.2),
+                  backgroundColor: const Color(
+                    0xFF5E7A67,
+                  ).withValues(alpha: 0.2),
                   child: Text(
                     therapist.name
                         .replaceAll(RegExp(r'^(Dr\.|Mr\.|Ms\.)\s*'), '')
@@ -7448,7 +7797,9 @@ class TherapistDetailSheet extends StatelessWidget {
               runSpacing: 8,
               children: therapist.specialties.map((s) {
                 return Chip(
-                  backgroundColor: const Color(0xFF5E7A67).withValues(alpha: 0.15),
+                  backgroundColor: const Color(
+                    0xFF5E7A67,
+                  ).withValues(alpha: 0.15),
                   label: Text(
                     s,
                     style: const TextStyle(
@@ -7507,7 +7858,10 @@ class TherapistDetailSheet extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                        icon: const Icon(
+                          Icons.calendar_month_outlined,
+                          size: 18,
+                        ),
                         label: const Text('Book Online'),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -7560,17 +7914,12 @@ class _InquiryDialogState extends State<InquiryDialog> {
     setState(() => _isSending = true);
 
     try {
-      final uri = Uri.http('localhost:3001', '/api/therapists/inquiry');
-      await http.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'therapistId': widget.therapist.id,
-          'userName': widget.userName,
-          'userEmail': widget.userEmail,
-          'message': text,
-        }),
-      ).timeout(const Duration(seconds: 3));
+      await ApiService.sendTherapistInquiry(
+        therapistId: widget.therapist.id,
+        userName: widget.userName,
+        userEmail: widget.userEmail,
+        message: text,
+      );
     } catch (_) {
       // Pipeline simulated submission fallback
     }
@@ -7726,23 +8075,7 @@ class _TherapistApplicationDialogState
     };
 
     try {
-      // Support both local development and production backends
-      final uri = Uri.parse('https://api.stillfiti.co.ke/api/therapists/apply');
-      final response = await http.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 5));
-
-      if (response.statusCode != 200 && response.statusCode != 201) {
-        // Local backend fallback if production domain is not yet active
-        final localUri = Uri.parse('http://10.0.2.2:3001/api/therapists/apply');
-        await http.post(
-          localUri,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        ).timeout(const Duration(seconds: 4));
-      }
+      await ApiService.applyAsTherapist(payload);
     } catch (_) {
       // Offline fallback handler - inquiry logged locally if backend unreachable
     }
@@ -7818,7 +8151,8 @@ class _TherapistApplicationDialogState
                 controller: _titleController,
                 decoration: const InputDecoration(
                   labelText: 'Title & Professional Designation *',
-                  hintText: 'e.g. Clinical Psychologist, LCSW, LMFT, Addiction Specialist',
+                  hintText:
+                      'e.g. Clinical Psychologist, LCSW, LMFT, Addiction Specialist',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7829,7 +8163,8 @@ class _TherapistApplicationDialogState
                 controller: _licenseController,
                 decoration: const InputDecoration(
                   labelText: 'License / Registration ID *',
-                  hintText: 'e.g. National / State Board Registration or License ID',
+                  hintText:
+                      'e.g. National / State Board Registration or License ID',
                   border: OutlineInputBorder(),
                 ),
                 validator: (val) =>
@@ -7853,7 +8188,8 @@ class _TherapistApplicationDialogState
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(
                   labelText: 'Phone Number (with Country Code)',
-                  hintText: 'e.g. +1 555 234 5678, +254 700 000 000, +44 20 7946 0912',
+                  hintText:
+                      'e.g. +1 555 234 5678, +254 700 000 000, +44 20 7946 0912',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -7862,7 +8198,8 @@ class _TherapistApplicationDialogState
                 controller: _locationController,
                 decoration: const InputDecoration(
                   labelText: 'City, Country & Office Location',
-                  hintText: 'e.g. London, UK / Nairobi, Kenya / Telehealth (Virtual)',
+                  hintText:
+                      'e.g. London, UK / Nairobi, Kenya / Telehealth (Virtual)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -7891,8 +8228,9 @@ class _TherapistApplicationDialogState
                       return FilterChip(
                         label: Text(s, style: const TextStyle(fontSize: 12)),
                         selected: selected,
-                        selectedColor:
-                            const Color(0xFF5E7A67).withValues(alpha: 0.2),
+                        selectedColor: const Color(
+                          0xFF5E7A67,
+                        ).withValues(alpha: 0.2),
                         onSelected: (val) {
                           setChipState(() {
                             if (val) {
@@ -7963,5 +8301,3 @@ class _TherapistApplicationDialogState
     );
   }
 }
-
-

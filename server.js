@@ -30,6 +30,7 @@ const blocklistRoutes  = require('./src/routes/blocklist.routes');
 const therapistRoutes  = require('./src/routes/therapist.routes');
 const overrideRoutes   = require('./src/routes/override.routes');
 const telemetryRoutes  = require('./src/routes/telemetry.routes');
+const legalRoutes      = require('./src/routes/legal.routes');
 const { authMiddleware } = require('./src/middleware/auth.middleware');
 
 const app = express();
@@ -103,6 +104,10 @@ app.use('/api/blocklists',  blocklistRoutes);
 app.use('/api/therapists',  therapistRoutes);
 app.use('/api/overrides',   overrideRoutes);
 app.use('/api/telemetry',   telemetryRoutes);
+
+// ─── Public Legal Pages (Google Play Compliance) ──────────────────────────────
+app.use('/', legalRoutes);
+app.use('/api', legalRoutes);
 
 // ─── Sage AI Coach ────────────────────────────────────────────────────────────
 
