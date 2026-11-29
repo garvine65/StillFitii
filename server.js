@@ -22,6 +22,7 @@ const cors         = require('cors');
 const helmet       = require('helmet');
 const rateLimit    = require('express-rate-limit');
 const Groq         = require('groq-sdk');
+const { GoogleGenAI } = require('@google/genai');
 
 const config       = require('./src/config/env');
 const authRoutes       = require('./src/routes/auth.routes');
@@ -31,7 +32,7 @@ const therapistRoutes  = require('./src/routes/therapist.routes');
 const overrideRoutes   = require('./src/routes/override.routes');
 const telemetryRoutes  = require('./src/routes/telemetry.routes');
 const legalRoutes      = require('./src/routes/legal.routes');
-const { authMiddleware } = require('./src/middleware/auth.middleware');
+const { authMiddleware, optionalAuthMiddleware } = require('./src/middleware/auth.middleware');
 
 const app = express();
 
@@ -139,7 +140,7 @@ async function askGroq(userMessage, history = []) {
     { role: 'user', content: userMessage },
   ];
   const completion = await groq.chat.completions.create({
-    model: 'llama-3.3-70b-versatile',
+    model: 'qwen/qwen3.8-27b',
     messages,
     temperature: 0.6,
     max_tokens: 250,
@@ -148,16 +149,13 @@ async function askGroq(userMessage, history = []) {
 }
 
 async function askGemini(userMessage, history = []) {
-  const { GoogleGenAI } = await import('@google/genai').catch(() => {
-    throw new Error('Gemini SDK not installed. Run: npm install @google/genai');
-  });
   const ai = new GoogleGenAI({ apiKey: config.GOOGLE_API_KEY });
   const historyText = history
     .map(h => `${h.role === 'user' ? 'User' : 'Sage'}: ${h.content}`)
     .join('\n');
   const fullPrompt = historyText ? `${historyText}\nUser: ${userMessage}` : userMessage;
   const response = await ai.models.generateContent({
-    model: 'gemini-2.0-flash',
+    model: 'gemini-2.5-flash',
     contents: fullPrompt,
     config: { systemInstruction: SAGE_SYSTEM_PROMPT, temperature: 0.6, maxOutputTokens: 250 },
   });
@@ -194,7 +192,7 @@ async function getAIResponse(userMessage, history = []) {
   };
 }
 
-app.post('/api/chat', authMiddleware, async (req, res) => {
+app.post('/api/chat', optionalAuthMiddleware, async (req, res) => {
   try {
     const { message, history } = req.body;
     if (!message || typeof message !== 'string' || !message.trim()) {

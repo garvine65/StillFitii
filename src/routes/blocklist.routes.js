@@ -13,11 +13,11 @@
 const express = require('express');
 const router = express.Router();
 const { supabaseAdmin } = require('../services/supabase.service');
-const { authMiddleware } = require('../middleware/auth.middleware');
+const { authMiddleware, optionalAuthMiddleware } = require('../middleware/auth.middleware');
 
 // ─── GET /api/blocklists/apps ───────────────────────────────────────────────
 // Query: ?since=2025-01-01T00:00:00Z (optional delta sync)
-router.get('/apps', authMiddleware, async (req, res) => {
+router.get('/apps', optionalAuthMiddleware, async (req, res) => {
   try {
     const { since } = req.query;
 
@@ -51,7 +51,7 @@ router.get('/apps', authMiddleware, async (req, res) => {
 
 // ─── GET /api/blocklists/domains ────────────────────────────────────────────
 // Query: ?since=2025-01-01T00:00:00Z (optional delta sync)
-router.get('/domains', authMiddleware, async (req, res) => {
+router.get('/domains', optionalAuthMiddleware, async (req, res) => {
   try {
     const { since } = req.query;
 
