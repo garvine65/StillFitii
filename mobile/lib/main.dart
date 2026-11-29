@@ -12,8 +12,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // Central service for all backend API calls.
 // Uses FlutterSecureStorage to securely persist the JWT session.
 class ApiService {
-  // Production backend URL — update if your Railway domain changes
-  static const String _baseUrl = 'https://api.stillfiti.co.ke';
+  // Production backend URL — hosted on Render
+  static const String _baseUrl = 'https://stillfitii.onrender.com';
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
