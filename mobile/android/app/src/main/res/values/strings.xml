@@ -8,4 +8,5 @@
     <string name="shield_go_back">← Go Back</string>
     <string name="days_clean_label">days clean</string>
     <string name="day_clean_label">day clean</string>
+    <string name="device_admin_description">Optional recovery shield that prevents accidental or impulsive 1-tap uninstallation of StillFiti while active.</string>
 </resources>

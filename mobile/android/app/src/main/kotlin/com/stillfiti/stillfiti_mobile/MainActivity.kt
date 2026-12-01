@@ -1,5 +1,7 @@
 package com.stillfiti.stillfiti_mobile
 
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -24,7 +26,15 @@ class MainActivity : FlutterActivity() {
 
     private val CHANNEL = "stillfiti/blocker"
     private val VPN_REQUEST_CODE = 2001
+    private val ADMIN_REQUEST_CODE = 2002
     private var pendingVpnResult: MethodChannel.Result? = null
+    private var pendingAdminResult: MethodChannel.Result? = null
+
+    private val adminComponent: ComponentName
+        get() = ComponentName(this, StillFitiDeviceAdminReceiver::class.java)
+
+    private val devicePolicyManager: DevicePolicyManager
+        get() = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -65,6 +75,42 @@ class MainActivity : FlutterActivity() {
                     val apps = getInstalledUserApps()
                     result.success(apps)
                 }
+                "isDeviceAdminActive" -> {
+                    result.success(devicePolicyManager.isAdminActive(adminComponent))
+                }
+                "requestDeviceAdmin" -> {
+                    if (devicePolicyManager.isAdminActive(adminComponent)) {
+                        result.success(true)
+                    } else {
+                        pendingAdminResult = result
+                        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                            putExtra(
+                                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                "Prevents accidental or impulsive 1-tap uninstallation of StillFiti during an urge. You can deactivate this anytime inside StillFiti."
+                            )
+                        }
+                        startActivityForResult(intent, ADMIN_REQUEST_CODE)
+                    }
+                }
+                "removeDeviceAdmin" -> {
+                    if (devicePolicyManager.isAdminActive(adminComponent)) {
+                        devicePolicyManager.removeActiveAdmin(adminComponent)
+                    }
+                    result.success(true)
+                }
+                "openVpnSettings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_VPN_SETTINGS).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        })
+                    } catch (e: Exception) {
+                        startActivity(Intent(Settings.ACTION_SETTINGS).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        })
+                    }
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -91,6 +137,9 @@ class MainActivity : FlutterActivity() {
                 pendingVpnResult?.success(false)
             }
             pendingVpnResult = null
+        } else if (requestCode == ADMIN_REQUEST_CODE) {
+            pendingAdminResult?.success(devicePolicyManager.isAdminActive(adminComponent))
+            pendingAdminResult = null
         }
     }
 

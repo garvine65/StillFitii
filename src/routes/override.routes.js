@@ -10,9 +10,19 @@
  */
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { supabaseAdmin } = require('../services/supabase.service');
-const { authMiddleware } = require('../middleware/auth.middleware');
+const { authMiddleware, optionalAuthMiddleware } = require('../middleware/auth.middleware');
+const { sendEmail } = require('../services/email.service');
+
+const partnerAlertLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many partner alerts sent recently.' },
+});
 
 const COOLOFF_MINUTES = 60;
 
@@ -209,6 +219,52 @@ router.post('/confirm', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('[Override] Confirm error:', err);
     res.status(500).json({ error: 'Failed to confirm override.' });
+  }
+});
+
+// ─── POST /api/overrides/notify-partner ─────────────────────────────────────
+// Body: { partnerEmail, partnerName?, userName?, action, item? }
+router.post('/notify-partner', partnerAlertLimiter, optionalAuthMiddleware, async (req, res) => {
+  try {
+    const { partnerEmail, partnerName, userName, action, item } = req.body || {};
+
+    if (!partnerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(partnerEmail).trim())) {
+      return res.status(400).json({ error: 'Valid partnerEmail is required.' });
+    }
+
+    const safe = (v) =>
+      String(v || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const senderName = (userName && String(userName).trim()) ||
+      req.user?.metadata?.username ||
+      req.user?.email ||
+      'Your accountability partner';
+    const recipientName = (partnerName && String(partnerName).trim()) || 'Friend';
+    const actionDesc = (action && String(action).trim()) || 'disable StillFiti protection';
+    const targetItem = item ? ` (${String(item).trim()})` : '';
+
+    const text = `Hi ${recipientName},\n\n${senderName} listed you as their StillFiti Accountability Partner.\nThey just requested to ${actionDesc}${targetItem}.\n\nConsider sending them a quick supportive message to check in.\n\n— StillFiti Recovery Shield`;
+    const html = `<p>Hi ${safe(recipientName)},</p>
+      <p><strong>${safe(senderName)}</strong> listed you as their StillFiti Accountability Partner.</p>
+      <p>They just requested to <strong>${safe(actionDesc)}${safe(targetItem)}</strong>.</p>
+      <p>Consider reaching out with a quick, judgment-free check-in — your support helps them stay on track.</p>
+      <p style="color:#5C6B60;font-size:13px;">— StillFiti Recovery Shield</p>`;
+
+    await sendEmail(
+      String(partnerEmail).trim(),
+      `StillFiti Check-In Alert for ${senderName}`,
+      text,
+      html
+    );
+
+    console.log(`[Override] Partner alert sent to ${partnerEmail} for ${senderName}`);
+    res.json({ success: true, message: 'Accountability partner notified.' });
+  } catch (err) {
+    console.error('[Override] Partner notify error:', err);
+    res.status(500).json({ error: 'Failed to notify partner.' });
   }
 });
 

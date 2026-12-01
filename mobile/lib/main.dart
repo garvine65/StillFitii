@@ -12,8 +12,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 // Central service for all backend API calls.
 // Uses FlutterSecureStorage to securely persist the JWT session.
 class ApiService {
-  // Production backend URL — hosted on Render
-  static const String _baseUrl = 'https://stillfitii.onrender.com';
+  // Production backend URL — custom domain
+  static const String _baseUrl = 'https://stillfiti.co.ke';
+  static const String webBaseUrl = _baseUrl;
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
@@ -229,6 +230,34 @@ class ApiService {
           )
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
+  }
+
+  static Future<bool> notifyAccountabilityPartner({
+    required String partnerEmail,
+    String? partnerName,
+    String? userName,
+    required String action,
+    String? item,
+  }) async {
+    try {
+      final headers = await authHeaders();
+      final res = await http
+          .post(
+            Uri.parse('$_baseUrl/api/overrides/notify-partner'),
+            headers: headers,
+            body: jsonEncode({
+              'partnerEmail': partnerEmail,
+              'partnerName': partnerName,
+              'userName': userName,
+              'action': action,
+              'item': item,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
   }
 
   // ─── Telemetry ────────────────────────────────────────────────────────────
@@ -1421,6 +1450,19 @@ class ShieldScreen extends StatelessWidget {
             },
           ),
           _ShieldTile(
+            icon: Icons.lock_person_outlined,
+            title: 'Strict Uninstall Protection',
+            subtitle: 'Opt-in Device Admin lock, Always-on VPN & Partner PIN.',
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const StrictProtectionScreen(),
+                ),
+              );
+            },
+          ),
+          _ShieldTile(
             icon: Icons.dark_mode_outlined,
             title: 'Urge Surfing',
             subtitle: 'Ride the wave. It passes.',
@@ -2281,7 +2323,51 @@ class _WebGuardScreenState extends State<WebGuardScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () async {
+                try {
+                  await _channel.invokeMethod('openVpnSettings');
+                } catch (_) {}
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4E6752).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 18,
+                      color: Color(0xFF4E6752),
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Tip: Enable "Always-on VPN" in Android Settings to lock Web Shield',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF4E6752),
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.open_in_new,
+                      size: 16,
+                      color: Color(0xFF4E6752),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
             const Text(
               'Block Addictive Sites',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
@@ -6197,27 +6283,44 @@ class SettingsScreen extends StatelessWidget {
               const SizedBox(height: 32),
               const SectionTitle(title: 'Security & Privacy'),
               _SettingsTile(
-                icon: Icons.lock_outline,
-                title: 'Change Password',
-                onTap: () {},
+                icon: Icons.lock_person_outlined,
+                title: 'Uninstall Protection & Partner Lock',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const StrictProtectionScreen(),
+                    ),
+                  );
+                },
               ),
               _SettingsTile(
                 icon: Icons.privacy_tip_outlined,
                 title: 'Privacy Policy',
-                onTap: () {},
+                onTap: () => _openWebPage('${ApiService.webBaseUrl}/privacy'),
+              ),
+              _SettingsTile(
+                icon: Icons.description_outlined,
+                title: 'Terms of Service',
+                onTap: () => _openWebPage('${ApiService.webBaseUrl}/terms'),
+              ),
+              _SettingsTile(
+                icon: Icons.delete_outline,
+                title: 'Account & Data Deletion',
+                onTap: () => _showDeletionReflection(context),
               ),
 
               const SizedBox(height: 32),
               const SectionTitle(title: 'Support'),
               _SettingsTile(
                 icon: Icons.help_outline,
-                title: 'Help Center',
-                onTap: () {},
+                title: 'Help Center & Crisis Support',
+                onTap: () => _openWebPage('${ApiService.webBaseUrl}/support'),
               ),
               _SettingsTile(
                 icon: Icons.info_outline,
                 title: 'About StillFiti',
-                onTap: () {},
+                onTap: () => _openWebPage('${ApiService.webBaseUrl}/about'),
               ),
 
               const SizedBox(height: 40),
@@ -6244,6 +6347,37 @@ class SettingsScreen extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _openWebPage(String url) async {
+    final uri = Uri.parse(url);
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _showDeletionReflection(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pause & Reflect'),
+        content: const Text(
+          'Are you requesting account deletion because you are feeling an urge right now?\n\n'
+          'Most urges peak and fade within 15–30 minutes. You can talk to Sage AI first, or continue to our web deletion page.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Stay Protected'),
+          ),
+          OutlinedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openWebPage('${ApiService.webBaseUrl}/delete-account');
+            },
+            child: const Text('Continue to Deletion Page'),
+          ),
+        ],
       ),
     );
   }
@@ -8298,6 +8432,428 @@ class _TherapistApplicationDialogState
               : const Text('Submit Application'),
         ),
       ],
+    );
+  }
+}
+
+
+class StrictProtectionScreen extends StatefulWidget {
+  const StrictProtectionScreen({super.key});
+
+  @override
+  State<StrictProtectionScreen> createState() => _StrictProtectionScreenState();
+}
+
+class _StrictProtectionScreenState extends State<StrictProtectionScreen>
+    with WidgetsBindingObserver {
+  static const _channel = MethodChannel('stillfiti/blocker');
+
+  bool _isDeviceAdminActive = false;
+  bool _isLoading = true;
+
+  final _partnerNameCtrl = TextEditingController();
+  final _partnerEmailCtrl = TextEditingController();
+  final _partnerPinCtrl = TextEditingController();
+  String _savedPartnerPin = '';
+  String _savedPartnerEmail = '';
+  String _savedPartnerName = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _partnerNameCtrl.dispose();
+    _partnerEmailCtrl.dispose();
+    _partnerPinCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshAdminStatus();
+    }
+  }
+
+  Future<void> _refreshAdminStatus() async {
+    try {
+      final active =
+          await _channel.invokeMethod<bool>('isDeviceAdminActive') ?? false;
+      if (mounted) setState(() => _isDeviceAdminActive = active);
+    } catch (_) {}
+  }
+
+  Future<void> _loadState() async {
+    final prefs = await SharedPreferences.getInstance();
+    _savedPartnerName = prefs.getString('partnerName') ?? '';
+    _savedPartnerEmail = prefs.getString('partnerEmail') ?? '';
+    _savedPartnerPin = prefs.getString('partnerPin') ?? '';
+
+    _partnerNameCtrl.text = _savedPartnerName;
+    _partnerEmailCtrl.text = _savedPartnerEmail;
+    _partnerPinCtrl.text = _savedPartnerPin;
+
+    await _refreshAdminStatus();
+    if (mounted) setState(() => _isLoading = false);
+  }
+
+  Future<void> _notifyPartnerIfConfigured(String action) async {
+    if (_savedPartnerEmail.isEmpty) return;
+    final userName = await ApiService.getUserName();
+    await ApiService.notifyAccountabilityPartner(
+      partnerEmail: _savedPartnerEmail,
+      partnerName: _savedPartnerName,
+      userName: userName,
+      action: action,
+      item: 'Uninstall Protection',
+    );
+  }
+
+  Future<void> _deactivateAdminAndNotify() async {
+    try {
+      await _channel.invokeMethod('removeDeviceAdmin');
+    } catch (_) {}
+    await _notifyPartnerIfConfigured('disabled Uninstall Protection');
+    await _refreshAdminStatus();
+  }
+
+  Future<void> _handleToggleAdmin(bool enable) async {
+    if (enable) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable Uninstall Protection?'),
+          content: const Text(
+            'This uses Android Device Admin strictly to prevent 1-tap impulsive uninstallation during an urge.\n\n'
+            '• You can turn it off anytime inside StillFiti.\n'
+            '• Turning it off requires your Partner PIN (if set) or completing the Cooling-Off Ceremony.\n'
+            '• No personal files, messages, or passwords are ever accessed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Enable Protection'),
+            ),
+          ],
+        ),
+      );
+
+      if (proceed != true) return;
+      try {
+        await _channel.invokeMethod('requestDeviceAdmin');
+      } catch (_) {}
+      await _refreshAdminStatus();
+      return;
+    }
+
+    // Disabling protection — require Partner PIN (if set) or Cooloff Ceremony
+    if (_savedPartnerPin.isNotEmpty) {
+      final pinCtrl = TextEditingController();
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Partner PIN Required'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your Accountability Partner\'s 4-digit PIN to disable Uninstall Protection immediately.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: pinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: '4-digit Partner PIN',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cooloff'),
+              child: const Text('Use Cooloff Timer Instead'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (pinCtrl.text.trim() == _savedPartnerPin) {
+                  Navigator.pop(ctx, 'verified');
+                } else {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Incorrect Partner PIN.')),
+                  );
+                }
+              },
+              child: const Text('Verify PIN'),
+            ),
+          ],
+        ),
+      );
+      pinCtrl.dispose();
+
+      if (action == 'verified') {
+        await _deactivateAdminAndNotify();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Uninstall Protection disabled.')),
+          );
+        }
+        return;
+      } else if (action != 'cooloff') {
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => UnblockCooloffScreen(
+          item: 'Uninstall Protection',
+          type: 'admin_guard',
+          onUnblockSuccess: _deactivateAdminAndNotify,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _savePartnerSettings() async {
+    final name = _partnerNameCtrl.text.trim();
+    final email = _partnerEmailCtrl.text.trim();
+    final pin = _partnerPinCtrl.text.trim();
+
+    if (email.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid partner email.')),
+      );
+      return;
+    }
+
+    if (pin.isNotEmpty && !RegExp(r'^\d{4}$').hasMatch(pin)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Partner PIN must be exactly 4 digits.')),
+      );
+      return;
+    }
+
+    // If an old PIN exists and protection is active, require old PIN to change/remove it
+    if (_savedPartnerPin.isNotEmpty && _isDeviceAdminActive && pin != _savedPartnerPin) {
+      final verifyCtrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Verify Current Partner PIN'),
+          content: TextField(
+            controller: verifyCtrl,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Current 4-digit Partner PIN',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(ctx, verifyCtrl.text.trim() == _savedPartnerPin),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      );
+      verifyCtrl.dispose();
+      if (ok != true) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Current Partner PIN did not match.')),
+          );
+        }
+        return;
+      }
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('partnerName', name);
+    await prefs.setString('partnerEmail', email);
+    await prefs.setString('partnerPin', pin);
+
+    setState(() {
+      _savedPartnerName = name;
+      _savedPartnerEmail = email;
+      _savedPartnerPin = pin;
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Accountability Partner settings saved.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Strict Uninstall Protection'),
+        centerTitle: true,
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: _isDeviceAdminActive
+                        ? const Color(0xFF4E6752).withValues(alpha: 0.14)
+                        : Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: _isDeviceAdminActive
+                          ? const Color(0xFF4E6752)
+                          : const Color(0xFFE6E0D8),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _isDeviceAdminActive ? Icons.lock : Icons.lock_open,
+                        color: const Color(0xFF4E6752),
+                        size: 30,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isDeviceAdminActive
+                                  ? 'Uninstall Protection Active'
+                                  : 'Uninstall Protection Off',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _isDeviceAdminActive
+                                  ? 'Android blocks 1-tap uninstall while active.'
+                                  : 'Enable to add friction against impulse deletion.',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF779381),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: _isDeviceAdminActive,
+                        activeThumbColor: const Color(0xFF4E6752),
+                        onChanged: _handleToggleAdmin,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+                const SectionTitle(title: 'Accountability Partner Lock'),
+                const SizedBox(height: 8),
+                const Text(
+                  'Have a trusted friend, spouse, or sponsor set a 4-digit PIN and receive an email check-in if protection is disabled.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF779381)),
+                ),
+                const SizedBox(height: 16),
+                StillTextField(
+                  controller: _partnerNameCtrl,
+                  label: 'Partner Name',
+                  icon: Icons.person_outline,
+                ),
+                const SizedBox(height: 12),
+                StillTextField(
+                  controller: _partnerEmailCtrl,
+                  label: 'Partner Email (for check-in alerts)',
+                  icon: Icons.mail_outline,
+                  keyboardType: TextInputType.emailAddress,
+                ),
+                const SizedBox(height: 12),
+                StillTextField(
+                  controller: _partnerPinCtrl,
+                  label: '4-Digit Partner Unlock PIN (optional)',
+                  icon: Icons.pin_outlined,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _savePartnerSettings,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF4E6752),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                  ),
+                  child: const Text('Save Partner Lock'),
+                ),
+                const SizedBox(height: 28),
+                const SectionTitle(title: 'Always-On VPN Lock'),
+                const SizedBox(height: 8),
+                StillCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Lock Web Guard in Android Settings',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        '1. Tap "Open VPN Settings" below.\n'
+                        '2. Tap the gear icon next to StillFitii Web Shield.\n'
+                        '3. Turn on "Always-on VPN".',
+                        style: TextStyle(fontSize: 13, height: 1.5),
+                      ),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          try {
+                            await _channel.invokeMethod('openVpnSettings');
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.settings_outlined, size: 18),
+                        label: const Text('Open Android VPN Settings'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 32),
+              ],
+            ),
     );
   }
 }
