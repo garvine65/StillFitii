@@ -17,6 +17,7 @@
 
 require('dotenv').config();
 
+const path         = require('path');
 const express      = require('express');
 const cors         = require('cors');
 const helmet       = require('helmet');
@@ -51,6 +52,7 @@ app.use(cors({
       `https://${config.DOMAIN}`,
       `https://www.${config.DOMAIN}`,
       `https://api.${config.DOMAIN}`,
+      'https://stillfitii.onrender.com',
     ];
     if (!origin || allowed.includes(origin)) {
       callback(null, true);
@@ -106,7 +108,8 @@ app.use('/api/therapists',  therapistRoutes);
 app.use('/api/overrides',   overrideRoutes);
 app.use('/api/telemetry',   telemetryRoutes);
 
-// ─── Public Legal Pages (Google Play Compliance) ──────────────────────────────
+// ─── Static Public Assets & Landing / Legal Pages ────────────────────────────
+app.use(express.static(path.join(__dirname, 'public')));
 app.use('/', legalRoutes);
 app.use('/api', legalRoutes);
 
