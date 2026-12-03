@@ -46,7 +46,16 @@ class ApiService {
     await _storage.deleteAll();
   }
 
-  // ─── Auth: Register ────────────────────────────────────────────────────────
+  /// Wakes up the Render free-tier backend in the background on app start.
+  static Future<void> warmUpServer() async {
+    try {
+      await http
+          .get(Uri.parse('$_baseUrl/api/health'))
+          .timeout(const Duration(seconds: 65));
+    } catch (_) {}
+  }
+
+  // ─ Auth: Register ─
   static Future<Map<String, dynamic>> register(
     String name,
     String email,
@@ -62,7 +71,7 @@ class ApiService {
             'password': password,
           }),
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 65));
 
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200 && res.statusCode != 201) {
@@ -72,7 +81,7 @@ class ApiService {
     return body;
   }
 
-  // ─── Auth: Login ───────────────────────────────────────────────────────────
+  // ── Auth: Login ──
   static Future<Map<String, dynamic>> login(
     String email,
     String password,
@@ -83,7 +92,7 @@ class ApiService {
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({'email': email, 'password': password}),
         )
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 65));
 
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
@@ -93,7 +102,7 @@ class ApiService {
     return body;
   }
 
-  // ─── Auth: Logout ──────────────────────────────────────────────────────────
+  // ─ Auth: Logout ─
   static Future<void> logout() async {
     try {
       final token = await getAccessToken();
@@ -121,7 +130,7 @@ class ApiService {
     };
   }
 
-  // ─── Blocklists Delta Sync ───────────────────────────────────────────────
+  // ─ Blocklists Delta Sync ─
   static Future<Map<String, dynamic>> fetchDeltaBlocklists() async {
     final prefs = await SharedPreferences.getInstance();
     final lastSync = prefs.getString('last_blocklist_sync');
@@ -194,7 +203,7 @@ class ApiService {
     };
   }
 
-  // ─── Overrides & Cooloff ──────────────────────────────────────────────────
+  // ─ Overrides & Cooloff ─
   static Future<Map<String, dynamic>> requestOverride({
     required String targetType,
     required String targetValue,
@@ -260,7 +269,7 @@ class ApiService {
     }
   }
 
-  // ─── Telemetry ────────────────────────────────────────────────────────────
+  // ─ Telemetry ─
   static Future<void> logStreakReset({
     String? reason,
     int? daysHeld,
@@ -295,7 +304,7 @@ class ApiService {
     } catch (_) {}
   }
 
-  // ─── Sage AI Coach Chat ───────────────────────────────────────────────────
+  // ─ Sage AI Coach Chat ─
   static Future<String> sendChatMessage({
     required String message,
     required List<Map<String, String>> history,
@@ -307,7 +316,7 @@ class ApiService {
           headers: headers,
           body: jsonEncode({'message': message, 'history': history}),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(const Duration(seconds: 60));
 
     if (res.statusCode >= 400) {
       throw Exception('Coach service returned ${res.statusCode}');
@@ -316,7 +325,7 @@ class ApiService {
     return (data['response'] as String?) ?? 'I am here with you.';
   }
 
-  // ─── Therapists Directory ─────────────────────────────────────────────────
+  // ── Therapists Directory ─
   static Future<List<dynamic>> fetchTherapists({
     String? specialty,
     String? search,
@@ -332,7 +341,7 @@ class ApiService {
     var uri = Uri.parse('$_baseUrl/api/therapists');
     if (params.isNotEmpty) uri = uri.replace(queryParameters: params);
 
-    final res = await http.get(uri).timeout(const Duration(seconds: 8));
+    final res = await http.get(uri).timeout(const Duration(seconds: 45));
     if (res.statusCode == 200) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       return (data['therapists'] as List?) ?? [];
@@ -470,6 +479,7 @@ class _AppRootState extends State<AppRoot> {
   void initState() {
     super.initState();
     _loadSession();
+    ApiService.warmUpServer();
   }
 
   Future<void> _loadSession() async {
@@ -649,6 +659,11 @@ class _AuthScreenState extends State<AuthScreen> {
       }
     } on AuthException catch (error) {
       setState(() => _feedback = error.message);
+    } on TimeoutException {
+      setState(
+        () => _feedback =
+            'Server is waking up. Please tap Continue again in a few seconds.',
+      );
     } catch (e) {
       setState(
         () => _feedback = 'Network error. Please check your connection.',
